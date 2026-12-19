@@ -489,20 +489,119 @@ internal sealed class MainForm : Form
         }
     }
 
+    private readonly Label _timing = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true };
+    private readonly Label _sqlSummary = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true };
+    private readonly Button _checkSql = CreateToolbarButton("بررسی اتصال‌ها");
+    private readonly Button _firstStep = CreateToolbarButton("راه‌اندازی", true);
+    private IReadOnlyList<DatabaseResponse> _knownDatabases = [];
+    private bool _checkingSql;
+
+    private Control BuildToday()
+    {
+        var card = new TableLayoutPanel
+        {
+            ColumnCount = 1, RowCount = 3, Dock = DockStyle.Fill,
+            BackColor = Color.White, Margin = new Padding(8), Padding = new Padding(14, 8, 14, 8)
+        };
+        card.RowStyles.Add(new RowStyle(SizeType.Absolute, 55));
+        card.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        card.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, WrapContents = false, Margin = Padding.Empty };
+        _firstStep.Click += async (_, _) => await ShowSetupAsync();
+        _checkSql.Click += async (_, _) => await CheckSqlAsync();
+        _checkSql.Enabled = false;
+        actions.Controls.Add(_firstStep);
+        foreach (var (label, key) in new[] { ("گرفتن بکاپ", "databases"), ("تاریخچه و دانلود", "backups"), ("اتصال گوشی", "mobile") })
+        {
+            var button = CreateToolbarButton(label);
+            button.Click += (_, _) => ShowPage(key);
+            actions.Controls.Add(button);
+        }
+        actions.Controls.Add(_checkSql);
+        _timing.Font = new Font(Font.FontFamily, 10.5f, FontStyle.Bold);
+        _timing.Text = "در حال دریافت آخرین بکاپ و زمان‌بندی…";
+        _sqlSummary.Text = "وضعیت اتصال SQL هنوز بررسی نشده است.";
+        card.Controls.Add(actions, 0, 0);
+        card.Controls.Add(_timing, 0, 1);
+        card.Controls.Add(_sqlSummary, 0, 2);
+        return card;
+    }
+
+    private void SetConnections(IReadOnlyList<DatabaseResponse> databases)
+    {
+        var changed = !_knownDatabases.SequenceEqual(databases);
+        _knownDatabases = databases;
+        _firstStep.Text = databases.Count == 0 ? "شروع راه‌اندازی" : "راه‌اندازی مجدد";
+        _checkSql.Enabled = !_checkingSql && databases.Any(x => x.IsEnabled);
+        if (!changed && databases.Count > 0) return;
+        var count = databases.Where(x => x.IsEnabled).Select(x => $"{x.Host}:{x.Port}")
+            .Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        _sqlSummary.Text = databases.Count == 0
+            ? "هنوز دیتابیسی ثبت نشده است. برای اولین بکاپ «شروع راه‌اندازی» را بزنید."
+            : $"{count} سرور فعال در تنظیمات    •    برای بررسی دسترسی SQL، «بررسی اتصال‌ها» را بزنید.";
+    }
+
+    private async Task CheckSqlAsync()
+    {
+        if (_checkingSql) return;
+        _checkSql.Enabled = false;
+        _checkingSql = true;
+        var active = _knownDatabases.Where(x => x.IsEnabled).ToArray();
+        var failed = new List<string>();
+        try
+        {
+            foreach (var db in active)
+            {
+                if (IsDisposed) return;
+                _sqlSummary.Text = $"بررسی دسترسی به {db.Host} / {db.DatabaseName} …";
+                try
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                    await _api.TestDatabaseAsync(db.Id, timeout.Token);
+                }
+                catch (Exception ex) { failed.Add($"{db.Host} / {db.DatabaseName}   •   {SetupWizard.Guidance(ex)}"); }
+            }
+            if (IsDisposed || !active.SequenceEqual(_knownDatabases.Where(x => x.IsEnabled))) return;
+            _sqlSummary.Text = $"بررسی SQL در {DateTime.Now:HH:mm}   •   {active.Length - failed.Count} اتصال موفق از {active.Length}   •   {failed.Count} ناموفق";
+            if (failed.Count > 0)
+                OdinDialog.Show(this, string.Join("\r\n\r\n", failed), "بررسی اتصال دیتابیس‌ها", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _checkingSql = false;
+            if (!IsDisposed) _checkSql.Enabled = _knownDatabases.Any(x => x.IsEnabled);
+        }
+    }
+
+    private static string TimingText(DashboardResponse dashboard)
+    {
+        if (dashboard.Timing == null)
+            return "برای مشاهده زمان‌بندی و آخرین موفقیت، سرویس بکاپ ویندوز را به‌روز کنید.";
+        var timing = dashboard.Timing;
+        var last = timing.LastSuccessUtc is DateTime lastUtc
+            ? FormatDashboardTime(DateTime.SpecifyKind(lastUtc, DateTimeKind.Utc)) : "ثبت نشده";
+        var next = timing.NextScheduledUtc is DateTime nextUtc
+            ? FormatDashboardTime(DateTime.SpecifyKind(nextUtc, DateTimeKind.Utc)) : "تنظیم نشده";
+        return $"آخرین بکاپ موفق   {last}     •     نوبت بعدی   {next}    (ساعت این رایانه)" +
+               (timing.InvalidSchedules > 0 ? $"    •    {timing.InvalidSchedules} زمان‌بندی نامعتبر" : "");
+    }
+
     private Control BuildDashboardPage()
     {
         var root = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 3,
+            RowCount = 4,
             Margin = Padding.Empty,
             Padding = Padding.Empty,
             BackColor = Color.FromArgb(246, 248, 252)
         };
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 166));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 190));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 315));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.Controls.Add(BuildToday(), 0, 0);
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 306));
 
         var kpis = new TableLayoutPanel
         {
@@ -519,7 +618,7 @@ internal sealed class MainForm : Form
         kpis.Controls.Add(BuildKpiCard("خطاهای ۲۴ ساعت اخیر", _failedValue, "عملیات ناموفق یا متوقف‌شده"), 1, 0);
         kpis.Controls.Add(BuildKpiCard("عملیات فعال", _activeJobsValue, "در صف یا در حال اجرا"), 2, 0);
         kpis.Controls.Add(BuildKpiCard("فضای آزاد بکاپ", _storageValue, "فضای مقصد محلی Agent"), 3, 0);
-        root.Controls.Add(kpis, 0, 0);
+        root.Controls.Add(kpis, 0, 1);
 
         var chartsContainer = new TableLayoutPanel
         {
@@ -581,7 +680,7 @@ internal sealed class MainForm : Form
         charts.Controls.Add(_backupSizeChart, 0, 0);
         charts.Controls.Add(_backupStatusChart, 1, 0);
         chartsContainer.Controls.Add(charts, 0, 1);
-        root.Controls.Add(chartsContainer, 0, 1);
+        root.Controls.Add(chartsContainer, 0, 3);
 
         var lower = new TableLayoutPanel
         {
@@ -609,6 +708,12 @@ internal sealed class MainForm : Form
         lower.Controls.Add(BuildDashboardSection("نیازمند توجه", _attentionList), 0, 0);
         lower.Controls.Add(BuildDashboardSection("فعالیت‌های اخیر", _activityList), 1, 0);
         root.Controls.Add(lower, 0, 2);
+
+        foreach (var list in new[] { _attentionList, _activityList })
+            list.SizeChanged += (_, _) =>
+            {
+                foreach (Control row in list.Controls) row.Width = Math.Max(240, list.ClientSize.Width - 44);
+            };
 
         RenderEmptyList(_attentionList, "در حال دریافت وضعیت...");
         RenderEmptyList(_activityList, "در حال دریافت فعالیت‌ها...");
@@ -733,7 +838,7 @@ internal sealed class MainForm : Form
     {
         var accent = title.Contains("خطا", StringComparison.Ordinal)
             ? Color.FromArgb(239, 68, 68)
-            : title.Contains("Job", StringComparison.Ordinal)
+            : title.Contains("عملیات", StringComparison.Ordinal)
                 ? Color.FromArgb(14, 165, 233)
                 : title.Contains("فضای", StringComparison.Ordinal)
                     ? Color.FromArgb(139, 92, 246)
@@ -842,13 +947,14 @@ internal sealed class MainForm : Form
 
     private void RenderDashboard(DashboardResponse dashboard)
     {
+        _timing.Text = TimingText(dashboard);
         _protectedValue.Text = $"{dashboard.ProtectedDatabases} / {dashboard.EnabledDatabases}";
         _failedValue.Text = dashboard.FailedJobsLast24Hours.ToString();
         _activeJobsValue.Text = dashboard.ActiveJobs.ToString();
         _storageValue.Text = FormatBytes(dashboard.StorageFreeBytes);
 
         _attentionList.SuspendLayout();
-        _attentionList.Controls.Clear();
+        while (_attentionList.Controls.Count > 0) _attentionList.Controls[0].Dispose();
         if (dashboard.Attention.Count == 0)
         {
             RenderEmptyList(_attentionList, "مورد مهمی نیازمند توجه نیست.");
@@ -861,7 +967,7 @@ internal sealed class MainForm : Form
         _attentionList.ResumeLayout();
 
         _activityList.SuspendLayout();
-        _activityList.Controls.Clear();
+        while (_activityList.Controls.Count > 0) _activityList.Controls[0].Dispose();
         if (dashboard.RecentActivity.Count == 0)
         {
             RenderEmptyList(_activityList, "هنوز سابقه بکاپی ثبت نشده است.");
@@ -897,6 +1003,16 @@ internal sealed class MainForm : Form
             TextAlign = ContentAlignment.MiddleRight,
             ForeColor = critical ? Color.FromArgb(150, 45, 45) : Color.FromArgb(140, 95, 25)
         });
+        var open = CreateToolbarButton("بررسی");
+        open.AutoSize = false;
+        open.Width = LogicalToDeviceUnits(80);
+        open.Dock = DockStyle.Left;
+        open.Click += async (_, _) =>
+        {
+            if (item.DatabaseId == Guid.Empty) ShowPage("alerts");
+            else await ShowDatabaseDetailsAsync(item.DatabaseId);
+        };
+        panel.Controls.Add(open);
         return panel;
     }
 
@@ -925,6 +1041,12 @@ internal sealed class MainForm : Form
             TextAlign = ContentAlignment.MiddleRight,
             ForeColor = Color.FromArgb(55, 65, 80)
         });
+        var history = CreateToolbarButton("سوابق");
+        history.AutoSize = false;
+        history.Width = LogicalToDeviceUnits(76);
+        history.Dock = DockStyle.Left;
+        history.Click += (_, _) => ShowPage("backups");
+        panel.Controls.Add(history);
         return panel;
     }
 
@@ -3310,7 +3432,15 @@ internal sealed class MainForm : Form
             var alertsTask = _api.GetAlertsAsync(includeRead: false);
             var chartDays = _chartRange.SelectedIndex == 0 ? 7 : 30;
             var statsTask = _api.GetDashboardStatsAsync(chartDays);
-            await Task.WhenAll(dashboardTask, databasesTask, overviewsTask, statsTask, alertsTask);
+            try
+            {
+                await Task.WhenAll(dashboardTask, databasesTask, overviewsTask, statsTask, alertsTask);
+            }
+            catch when (dashboardTask.IsCompletedSuccessfully && databasesTask.IsCompletedSuccessfully)
+            {
+                // A failed chart or alert fetch should not suppress the working dashboard.
+            }
+            if (IsDisposed) return;
 
             var dashboard = await dashboardTask;
             if (dashboard is not null)
@@ -3356,16 +3486,22 @@ internal sealed class MainForm : Form
                 RenderDashboard(dashboard);
             }
 
-            var stats = await statsTask;
+            var stats = statsTask.IsCompletedSuccessfully ? await statsTask : null;
             if (stats is not null)
                 RenderDashboardCharts(stats);
 
-            var alertSummary = await alertsTask;
-            UpdateAlertNavigationBadge(alertSummary?.UnreadCount ?? 0);
-            NotifyNewAlerts(alertSummary);
+            if (alertsTask.IsCompletedSuccessfully)
+            {
+                var alertSummary = await alertsTask;
+                UpdateAlertNavigationBadge(alertSummary?.UnreadCount ?? 0);
+                NotifyNewAlerts(alertSummary);
+            }
 
             var databases = await databasesTask;
-            var overviews = (await overviewsTask).ToDictionary(x => x.Id);
+            SetConnections(databases);
+            var overviews = overviewsTask.IsCompletedSuccessfully
+                ? (await overviewsTask).ToDictionary(x => x.Id)
+                : new Dictionary<Guid, DatabaseOverviewResponse>();
             var favorites = DatabaseFavorites.Load();
             var focused = _grid.CurrentRow?.Tag as Guid?;
             _grid.Rows.Clear();
@@ -3382,7 +3518,7 @@ internal sealed class MainForm : Form
                     ScheduleEditor.FormatCron(db.Policy?.ScheduleCron),
                     db.Policy is null ? "-" : $"{db.Policy.MaxLocalBackups} فایل",
                     db.Policy?.VerifyAfterBackup == true ? "بله" : "خیر",
-                    overview?.IsProtected == true ? "سالم" : "نیاز به بررسی",
+                    overview is null ? "نامشخص" : overview.IsProtected ? "سالم" : "نیاز به بررسی",
                     overview?.LatestBackupAtUtc is DateTime lastBackup
                         ? FormatDashboardTime(lastBackup)
                         : "—",
@@ -3398,13 +3534,22 @@ internal sealed class MainForm : Form
                 }
             }
 
-            _lastRefresh.Text = $"آخرین بروزرسانی: {DateTime.Now:HH:mm:ss}";
+            if (IsOdinDarkTheme) { StyleDark(_attentionList); StyleDark(_activityList); }
+            _lastRefresh.Text = statsTask.IsCompletedSuccessfully && alertsTask.IsCompletedSuccessfully && overviewsTask.IsCompletedSuccessfully
+                ? $"آخرین بروزرسانی • {DateTime.Now:HH:mm:ss}"
+                : "بعضی بخش‌ها به‌روز نشدند • F5";
         }
         catch (Exception ex)
         {
-            _agentStatus.Text = "● سرویس پاسخ نمی‌دهد";
+            if (IsDisposed) return;
+            _timing.Text = "دریافت وضعیت کامل نشد. اطلاعات قبلی ممکن است قدیمی باشند.";
+            _sqlSummary.Text = SetupWizard.Guidance(ex).Split('\n')[0].Trim();
+            _firstStep.Text = "عیب‌یابی سرویس";
+            _knownDatabases = [];
+            _checkSql.Enabled = false;
+            _agentStatus.Text = "● خطا در دریافت وضعیت";
             _agentStatus.ForeColor = Color.FromArgb(190, 65, 65);
-            _sidebarAgentStatus.Text = "● سرویس پاسخ نمی‌دهد";
+            _sidebarAgentStatus.Text = "● مشکل ارتباط";
             _sidebarAgentStatus.ForeColor = Color.FromArgb(245, 135, 135);
             _trayIcon.Text = "OdinVault • Agent Offline";
 
@@ -3413,7 +3558,7 @@ internal sealed class MainForm : Form
         }
         finally
         {
-            SetBusy(false);
+            if (!IsDisposed) SetBusy(false);
             _refreshAllInProgress = false;
         }
     }

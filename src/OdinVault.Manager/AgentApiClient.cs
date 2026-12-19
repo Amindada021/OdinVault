@@ -53,7 +53,7 @@ internal sealed class AgentApiClient : IDisposable
 
     public async Task<DashboardResponse?> GetDashboardAsync(CancellationToken cancellationToken = default)
     {
-        using var request = CreateAuthorizedRequest(HttpMethod.Get, "api/dashboard");
+        using var request = CreateAuthorizedRequest(HttpMethod.Get, "api/dashboard?includeTiming=true");
         using var response = await _httpClient.SendAsync(request, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<DashboardResponse>(JsonOptions, cancellationToken);
@@ -564,7 +564,10 @@ internal sealed record DashboardResponse(
     int FailedJobsLast24Hours,
     long? StorageFreeBytes,
     IReadOnlyList<DashboardAttentionResponse> Attention,
-    IReadOnlyList<DashboardActivityResponse> RecentActivity);
+    IReadOnlyList<DashboardActivityResponse> RecentActivity,
+    DashboardTiming? Timing = null);
+
+internal sealed record DashboardTiming(DateTime? LastSuccessUtc, DateTime? NextScheduledUtc, int InvalidSchedules);
 
 internal sealed record DashboardAttentionResponse(
     string Severity,
