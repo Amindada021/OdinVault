@@ -816,6 +816,9 @@ class _AddServerDialogState extends State<AddServerDialog> {
               const SizedBox(height: 12),
               TextField(
                 controller: key,
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
                 obscureText: !showKey,
                 textDirection: TextDirection.ltr,
                 decoration: InputDecoration(
@@ -865,6 +868,14 @@ class _AgentPageState extends State<AgentPage> {
   OdinVaultDashboard? dashboard;
   OdinVaultAlerts? alerts;
   final Map<String, OdinVaultDatabaseOverview> databaseOverviews = {};
+  final databaseSearch = TextEditingController();
+
+  @override
+  void dispose() {
+    databaseSearch.dispose();
+    super.dispose();
+  }
+
   final Set<String> selectedDatabaseIds = {};
   String? error;
   bool refreshing = false;
@@ -970,14 +981,17 @@ class _AgentPageState extends State<AgentPage> {
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('بکاپ گروهی'),
-        content: Text('برای ${selected.length} دیتابیس انتخاب‌شده بکاپ گرفته شود؟'),
+        content: SingleChildScrollView(
+          child: Text('برای ${selected.length} دیتابیس انتخاب‌شده بکاپ گرفته شود؟\n\n'
+              '${selected.map((db) => "${db.name} (${db.host} / ${db.databaseName})").join("\n")}'),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('انصراف')),
           FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('شروع بکاپ')),
         ],
       ),
     );
-    if (answer != true) return;
+    if (!mounted || answer != true) return;
 
     setState(() {
       runningBatch = true;
@@ -1171,7 +1185,13 @@ class _AgentPageState extends State<AgentPage> {
 
   @override
   Widget build(BuildContext context) {
-    final dbs = databases;
+    final query = databaseSearch.text.trim().toLowerCase();
+    final dbs = query.isEmpty ? databases : databases?.where((db) =>
+        db.name.toLowerCase().contains(query) ||
+        db.databaseName.toLowerCase().contains(query) ||
+        db.host.toLowerCase().contains(query)).toList();
+    final allVisibleSelected = dbs != null && dbs.isNotEmpty &&
+        dbs.every((db) => selectedDatabaseIds.contains(db.id));
     final storageTargets = targets;
     final googleCount = storageTargets?.where((x) => x.type == 2 && x.isEnabled).length ?? 0;
 
@@ -1351,7 +1371,7 @@ class _AgentPageState extends State<AgentPage> {
             ),
             const SizedBox(height: 12),
             _AgentSummaryCard(
-              databaseCount: dbs?.length ?? 0,
+              databaseCount: databases?.length ?? 0,
               googleDriveCount: googleCount,
               selectedCount: selectedDatabaseIds.length,
               loading: dbs == null,
@@ -1364,20 +1384,19 @@ class _AgentPageState extends State<AgentPage> {
                 ),
                 if (dbs != null && dbs.isNotEmpty)
                   TextButton(
-                    onPressed: () {
+                    onPressed: runningBatch ? null : () {
                       setState(() {
-                        if (selectedDatabaseIds.length == dbs.length) {
-                          selectedDatabaseIds.clear();
+                        final ids = dbs.map((db) => db.id);
+                        if (allVisibleSelected) {
+                          selectedDatabaseIds.removeAll(ids);
                         } else {
-                          selectedDatabaseIds
-                            ..clear()
-                            ..addAll(dbs.map((x) => x.id));
+                          selectedDatabaseIds.addAll(ids);
                         }
                       });
                     },
-                    child: Text(
-                      selectedDatabaseIds.length == dbs.length ? 'لغو انتخاب همه' : 'انتخاب همه',
-                    ),
+                    child: Text(allVisibleSelected
+                        ? (query.isEmpty ? 'لغو انتخاب همه' : 'لغو نتایج')
+                        : (query.isEmpty ? 'انتخاب همه' : 'انتخاب نتایج')),
                   ),
                 TextButton.icon(
                   onPressed: addDatabase,
@@ -1386,8 +1405,29 @@ class _AgentPageState extends State<AgentPage> {
                 ),
               ],
             ),
+            if (databases?.isNotEmpty ?? false)
+              TextField(
+                controller: databaseSearch,
+                autocorrect: false,
+                enableSuggestions: false,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  hintText: 'جستجوی نام، دیتابیس یا میزبان',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: databaseSearch.text.isEmpty ? null : IconButton(
+                    tooltip: 'پاک کردن جستجو',
+                    icon: const Icon(Icons.clear),
+                    onPressed: () => setState(databaseSearch.clear),
+                  ),
+                ),
+              ),
             if (dbs == null)
               const LinearProgressIndicator()
+            else if (dbs.isEmpty && query.isNotEmpty)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('دیتابیسی با این مشخصات پیدا نشد.'),
+              )
             else if (dbs.isEmpty)
               const _EmptyState(
                 icon: Icons.storage_outlined,
@@ -2818,6 +2858,9 @@ class _DatabaseDialogState extends State<DatabaseDialog> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: password,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
                   obscureText: true,
                   textDirection: TextDirection.ltr,
                   decoration: InputDecoration(
@@ -3041,6 +3084,9 @@ class _DiscoverDatabasesDialogState extends State<DiscoverDatabasesDialog> {
                 const SizedBox(height: 10),
                 TextField(
                   controller: password,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
                   obscureText: true,
                   textDirection: TextDirection.ltr,
                   decoration: const InputDecoration(labelText: 'Password'),
@@ -3315,6 +3361,9 @@ class _StorageTargetDialogState extends State<StorageTargetDialog> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: replicaKey,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
                   obscureText: true,
                   textDirection: TextDirection.ltr,
                   decoration: const InputDecoration(
@@ -3462,6 +3511,9 @@ class _ReplicaTargetDialogState extends State<ReplicaTargetDialog> {
               const SizedBox(height: 12),
               TextField(
                 controller: key,
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
                 obscureText: true,
                 textDirection: TextDirection.ltr,
                 decoration: const InputDecoration(labelText: 'کلید API'),
