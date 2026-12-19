@@ -1,3 +1,4 @@
+import 'backup_download.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -31,6 +32,8 @@ class _PhoneBackupsPageState extends State<PhoneBackupsPage> {
         appBar: AppBar(
           title: const Text('بکاپ‌های ذخیره‌شده روی گوشی'),
           actions: [
+            IconButton(tooltip: 'صف و سوابق دانلود', icon: const Icon(Icons.downloading),
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DownloadsPage()))),
             IconButton(
               tooltip: 'تغییر پوشه مقصد',
               onPressed: changeFolder,

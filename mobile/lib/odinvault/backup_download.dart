@@ -32,6 +32,9 @@ class _BackupDownloadState extends State<_BackupDownload> {
   int received = 0;
   int total = 0;
   bool busy = true;
+  String? token;
+  int speed = 0;
+  bool verified = false;
   bool saved = false;
   bool closed = false;
 
@@ -46,18 +49,16 @@ class _BackupDownloadState extends State<_BackupDownload> {
       if (backup!.status != 2) throw const OdinVaultApiException('بکاپ آماده دانلود نیست.');
       final folder = await files.invokeMethod<String>('ensureBackupFolder');
       if (folder == null) throw const OdinVaultApiException('برای ذخیره بکاپ، پوشه OdinVault را بسازید و انتخاب کنید.');
-      final current = await downloadStatus();
-      final sameActive = current['backupId']?.toString() == backup!.id &&
-          const {'starting', 'downloading', 'saving'}.contains(current['state']?.toString());
-      if (!sameActive) {
-        await files.invokeMethod<void>('startBackupDownload', {
+      if (closed) return;
+      token = await files.invokeMethod<String>('startBackupDownload', {
           'baseUrl': widget.api.baseUrl, 'apiKey': widget.api.apiKey, 'backupId': backup!.id,
           'fileName': backup!.fileName, 'databaseName': widget.databaseName, 'agentName': widget.api.serverName, 'expectedSize': backup!.sizeBytes ?? 0,
-        });
-      }
+      });
       while (!closed) {
         final status = await downloadStatus();
-        if (status['backupId']?.toString() != backup!.id) throw const OdinVaultApiException('وضعیت دانلود دیگری روی گوشی ثبت شده است.');
+        if (status.isEmpty) throw const OdinVaultApiException('وضعیت دانلود در دسترس نیست.');
+        verified = status['verified'] == true;
+        speed = status['speed'] as int? ?? 0;
         final state = status['state']?.toString() ?? 'starting';
         received = (status['received'] as num?)?.toInt() ?? 0;
         total = (status['total'] as num?)?.toInt() ?? (backup!.sizeBytes ?? 0);
@@ -65,7 +66,7 @@ class _BackupDownloadState extends State<_BackupDownload> {
         setState(() {
           stage = state; progress = total > 0 ? (received / total).clamp(0.0, 1.0) : null;
           saved = state == 'complete'; error = (state == 'failed' || state == 'cancelled') ? status['error']?.toString() : null;
-          busy = const {'starting', 'downloading', 'saving'}.contains(state);
+          busy = activeDownloads.contains(state);
         });
         if (!busy) return;
         await Future<void>.delayed(const Duration(milliseconds: 700));
@@ -113,11 +114,14 @@ class _BackupDownloadState extends State<_BackupDownload> {
   }
 
   Future<Map<dynamic, dynamic>> downloadStatus() async =>
-      await files.invokeMethod<Map<dynamic, dynamic>>('backupDownloadStatus') ?? <dynamic, dynamic>{};
+      await files.invokeMethod<Map<dynamic, dynamic>>('backupDownloadStatus', {'token': token}) ?? <dynamic, dynamic>{};
 
-  Future<void> cancelDownload() async {
-    await files.invokeMethod<void>('cancelBackupDownload');
-    if (!closed) await run();
+  Future<void> command(String action) async {
+    try {
+      await files.invokeMethod<void>('downloadCommand', {'token': token, 'action': action});
+    } on PlatformException {
+      if (mounted) setState(() => error = 'عملیات دانلود انجام نشد.');
+    }
   }
 
   @override
@@ -127,6 +131,10 @@ class _BackupDownloadState extends State<_BackupDownload> {
     'queued' => 'در صف ساخت بکاپ',
     'backup' => 'در حال ساخت بکاپ',
     'verify' => 'بررسی سلامت بکاپ',
+    'waiting' => 'در صف دانلود',
+    'retrying' => 'تلاش مجدد برای اتصال',
+    'checking' => 'بررسی SHA-256',
+    'paused' => 'دانلود متوقف شد',
     'starting' => 'آماده‌سازی دانلود',
     'downloading' => 'دریافت روی گوشی',
     'saving' => 'ذخیره روی گوشی',
@@ -140,6 +148,7 @@ class _BackupDownloadState extends State<_BackupDownload> {
   @override
   Widget build(BuildContext context) => AlertDialog(
       title: Text(title),
+      scrollable: true,
       content: SizedBox(width: 360, child: Column(mainAxisSize: MainAxisSize.min, children: [
         const SizedBox(height: 16),
         SizedBox(width: 112, height: 112, child: Stack(alignment: Alignment.center, children: [
@@ -149,20 +158,141 @@ class _BackupDownloadState extends State<_BackupDownload> {
         ])),
         const SizedBox(height: 24),
         if (backup != null) Text(backup!.fileName, textDirection: TextDirection.ltr, textAlign: TextAlign.center),
-        if (const {'starting', 'downloading', 'saving'}.contains(stage)) ...[
+        if (activeDownloads.contains(stage) || stage == 'paused') ...[
           const SizedBox(height: 12),
           Text('${bytes(received)} / ${total > 0 ? bytes(total) : 'نامشخص'}', textDirection: TextDirection.ltr),
         ],
         const SizedBox(height: 12),
-        Text(saved ? 'بکاپ در پوشه OdinVault، داخل پوشه ${widget.databaseName} ذخیره شد.' : busy && const {'starting', 'downloading', 'saving'}.contains(stage) ? 'دانلود مستقل از این پنجره ادامه پیدا می‌کند. پیشرفت و لغو از اعلان اندروید هم در دسترس است.' : 'دانلود ناقص در تلاش بعدی با HTTP Range ادامه پیدا می‌کند.', textAlign: TextAlign.center),
-        if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+        if (stage == 'downloading' && speed > 0) Text(rateLabel(speed, total, received)),
+        if (saved) Text(verified ? 'SHA-256 تأیید شد' : 'هش سرور در دسترس نبود'),
+        Text(saved ? 'بکاپ در پوشه OdinVault، داخل پوشه ${widget.databaseName} ذخیره شد.' : busy && activeDownloads.contains(stage) ? 'دانلود مستقل از این پنجره ادامه پیدا می‌کند. پیشرفت و لغو از اعلان اندروید هم در دسترس است.' : 'اگر فایل قابل شناسایی باشد، دریافت از محل توقف ادامه می‌یابد.', textAlign: TextAlign.center),
+        if (error?.isNotEmpty == true) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
       ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('بستن')),
-        if (busy && const {'starting', 'downloading', 'saving'}.contains(stage))
-          TextButton(onPressed: cancelDownload, child: const Text('لغو دانلود گوشی')),
-        if (!busy && error != null && stage != 'cancelled') FilledButton(onPressed: run, child: const Text('ادامه / تلاش مجدد')),
+        if (busy && activeDownloads.contains(stage) && stage != 'saving') ...[
+          TextButton(onPressed: () => command('pause'), child: const Text('توقف')),
+          TextButton(onPressed: () => command('cancel'), child: const Text('لغو دانلود')),
+        ],
+        if (!busy && (stage == 'paused' || (error != null && stage != 'cancelled'))) FilledButton(onPressed: run, child: const Text('ادامه / تلاش مجدد')),
       ],
 
+  );
+}
+
+const activeDownloads = {'waiting', 'starting', 'downloading', 'checking', 'saving', 'retrying'};
+
+String rateLabel(int speed, int total, int received) {
+  final rate = speed < 1048576 ? '${(speed / 1024).toStringAsFixed(1)} KB/s'
+      : '${(speed / 1048576).toStringAsFixed(1)} MB/s';
+  if (total <= received || speed <= 0) return rate;
+  final seconds = ((total - received) / speed).ceil();
+  return '$rate • حدود ${seconds ~/ 60} دقیقه و ${seconds % 60} ثانیه';
+}
+
+class DownloadsPage extends StatefulWidget {
+  const DownloadsPage({super.key});
+  @override
+  State<DownloadsPage> createState() => _DownloadsPageState();
+}
+
+class _DownloadsPageState extends State<DownloadsPage> with WidgetsBindingObserver {
+  static const files = MethodChannel('odinvault/files');
+  List<Map>? rows;
+  Timer? timer;
+  bool visible = true;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    refresh();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    visible = state == AppLifecycleState.resumed;
+    timer?.cancel();
+    if (visible) refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> refresh([String? token, String? action]) async {
+    timer?.cancel();
+    try {
+      if (action != null) {
+        await files.invokeMethod<void>('downloadCommand', {'token': token, 'action': action});
+      }
+      final data = await files.invokeListMethod<dynamic>('downloadHistory');
+      if (!mounted) return;
+      setState(() {
+        rows = data?.whereType<Map>().toList() ?? [];
+        error = null;
+      });
+      timer?.cancel();
+      if (visible && rows!.any((item) => activeDownloads.contains(item['state']))) {
+        timer = Timer(const Duration(seconds: 1), () => refresh());
+      }
+    } on PlatformException {
+      if (mounted) setState(() => error = 'دریافت وضعیت دانلود ناموفق بود. دوباره تلاش کنید.');
+    }
+  }
+
+  static const labels = {
+    'waiting': 'در صف', 'starting': 'آماده‌سازی', 'downloading': 'در حال دریافت',
+    'retrying': 'تلاش مجدد', 'checking': 'بررسی هش', 'saving': 'ذخیره',
+    'paused': 'متوقف', 'cancelled': 'لغو شده', 'interrupted': 'قطع شده',
+    'complete': 'ذخیره شده', 'failed': 'ناموفق',
+  };
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('صف و سوابق دانلود'), actions: [
+      IconButton(onPressed: () => refresh(), tooltip: 'بروزرسانی', icon: const Icon(Icons.refresh)),
+    ]),
+    body: error != null ? Center(child: Text(error!)) : rows == null
+        ? const Center(child: CircularProgressIndicator())
+        : rows!.isEmpty ? const Center(child: Text('هنوز دانلودی ثبت نشده است.'))
+        : ListView.builder(padding: const EdgeInsets.all(12), itemCount: rows!.length,
+          itemBuilder: (_, index) {
+            final row = rows![index];
+            final state = row['state'] as String;
+            final active = activeDownloads.contains(state);
+            final total = row['total'] as int;
+            final bytes = row['received'] as int;
+            final speed = row['speed'] as int;
+            final time = DateTime.fromMillisecondsSinceEpoch(row['updatedAt'] as int);
+            final ratio = total > 0 ? (bytes / total).clamp(0.0, 1.0).toDouble() : null;
+            return Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text(row['fileName'] as String, textDirection: TextDirection.ltr,
+                  style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 8),
+                Text('${labels[state]} • ${time.toString().substring(0, 16)}'),
+                if (active || state == 'paused') ...[
+                  const SizedBox(height: 8),
+                  LinearProgressIndicator(value: ratio),
+                  Text('${(bytes / 1048576).toStringAsFixed(1)} MB'
+                      '${ratio == null ? "" : " / ${(total / 1048576).toStringAsFixed(1)} MB • ${(ratio * 100).floor()}%"}',
+                      textDirection: TextDirection.ltr),
+                  if (speed > 0) Text(rateLabel(speed, total, bytes)),
+                  if (state != 'saving') Wrap(children: [
+                    TextButton(onPressed: () => refresh(row['token'], active ? 'pause' : 'resume'),
+                        child: Text(active ? 'توقف' : 'ادامه')),
+                    TextButton(onPressed: () => refresh(row['token'], 'cancel'), child: const Text('لغو')),
+                  ]),
+                ],
+                if (state == 'complete') Text(row['verified'] == true ? 'SHA-256 تأیید شد' : 'بدون هش سرور'),
+                if (row['error'] != '') Text(row['error'] as String),
+              ],
+            )));
+          }),
   );
 }

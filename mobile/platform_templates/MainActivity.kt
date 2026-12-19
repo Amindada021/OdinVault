@@ -22,41 +22,31 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "odinvault/files").setMethodCallHandler { call, result ->
             when (call.method) {
                 "startBackupDownload" -> {
-                    val p = getSharedPreferences("odinvault_download", MODE_PRIVATE)
                     val backupId = call.argument<String>("backupId")
                     if (backupId == null || !Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}").matches(backupId)) {
                         result.error("invalid_backup", "شناسه بکاپ معتبر نیست.", null)
                         return@setMethodCallHandler
                     }
-                    p.edit().putString("backup_id", backupId)
-                        .remove("saved_uri")
-                        .putLong("updated_at", System.currentTimeMillis())
-                        .putString("state", "starting").putLong("received", 0).putLong("total", call.argument<Number>("expectedSize")?.toLong() ?: 0L).remove("error").apply()
-                    val intent = Intent(this, BackupDownloadService::class.java).setAction(BackupDownloadService.ACTION_START).apply {
+                    val intent = Intent().apply {
                         putExtra("baseUrl", call.argument<String>("baseUrl")); putExtra("apiKey", call.argument<String>("apiKey") ?: "")
                         putExtra("backupId", backupId); putExtra("fileName", call.argument<String>("fileName"))
                         putExtra("databaseName", call.argument<String>("databaseName")); putExtra("agentName", call.argument<String>("agentName") ?: "Agent"); putExtra("expectedSize", call.argument<Number>("expectedSize")?.toLong() ?: 0L)
                     }
                     try {
-                        val component = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
-                        checkNotNull(component)
-                        result.success(null)
+                        result.success(BackupDownloadService.enqueue(this, intent))
                     } catch (_: RuntimeException) {
-                        val message = "دانلود شروع نشد. برنامه را باز نگه دارید و دوباره تلاش کنید."
-                        p.edit().putString("state", "failed").putString("error", message).apply()
-                        result.error("download_start_failed", message, null)
+                        result.error("download_start_failed", "پوشه و مجوز دانلود را بررسی کنید و دوباره تلاش کنید.", null)
                     }
                 }
-                "backupDownloadStatus" -> {
-                    val p = getSharedPreferences("odinvault_download", MODE_PRIVATE)
-                    result.success(mapOf("state" to (p.getString("state", "idle") ?: "idle"), "received" to p.getLong("received", 0),
-                        "total" to p.getLong("total", 0), "error" to p.getString("error", null), "backupId" to p.getString("backup_id", null),
-                        "fileName" to p.getString("file_name", null), "databaseName" to p.getString("database_name", null),
-                        "savedUri" to p.getString("saved_uri", null), "updatedAt" to p.getLong("updated_at", 0)))
-                }
-                "cancelBackupDownload" -> {
-                    startService(Intent(this, BackupDownloadService::class.java).setAction(BackupDownloadService.ACTION_CANCEL))
-                    result.success(null)
+                "backupDownloadStatus" -> result.success(BackupDownloadService.status(this, call.argument<String>("token") ?: ""))
+                "downloadHistory" -> result.success(BackupDownloadService.history(this))
+                "downloadCommand" -> {
+                    try {
+                        BackupDownloadService.command(this, call.argument<String>("token") ?: "", call.argument<String>("action") ?: "")
+                        result.success(null)
+                    } catch (_: RuntimeException) {
+                        result.error("download_command", "عملیات دانلود انجام نشد.", null)
+                    }
                 }
                 "listStoredBackups" -> {
                     try { result.success(storedBackups()) } catch (e: Exception) { if (e is SecurityException || e is java.io.FileNotFoundException) preferences.edit().remove("backup_tree").apply(); result.error("list_failed", "دسترسی پوشه از بین رفته است؛ پوشه مقصد را دوباره انتخاب کنید.", null) }
