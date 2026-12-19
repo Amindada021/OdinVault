@@ -10,6 +10,7 @@ import 'package:odinvault_mobile/odinvault/monitoring_service.dart';
 import 'package:odinvault_mobile/odinvault/schedule_editor.dart';
 import 'package:odinvault_mobile/odinvault/server_store.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel, PlatformException, MissingPluginException;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -190,6 +191,41 @@ class _ServersPageState extends State<ServersPage> with _QuickAccess<ServersPage
     }
   }
 
+  Future<void> _lockSettings() async {
+    const bridge = MethodChannel('odinvault/files');
+    const choices = {-1: 'غیرفعال', 0: 'بلافاصله پس از خروج', 30: '۳۰ ثانیه',
+      60: '۱ دقیقه', 300: '۵ دقیقه', 900: '۱۵ دقیقه'};
+    try {
+      final current = await bridge.invokeMethod<int>('lockDelay');
+      if (!mounted) return;
+      if (current == -2) {
+        _lockMessage('این قابلیت به اندروید ۱۱ یا بالاتر نیاز دارد.');
+        return;
+      }
+      final next = await showDialog<int>(context: context, builder: (context) => SimpleDialog(
+        title: const Text('قفل خودکار OdinVault'),
+        children: [
+          const Padding(padding: EdgeInsets.symmetric(horizontal: 20), child: Text(
+            'ورود با بیومتریک قوی یا رمز دستگاه انجام می‌شود. زمان انتخابی برای بی‌کاری و بازگشت از پس‌زمینه است. دانلود و پایش ادامه دارند. با فعال‌سازی قفل، ثبت تصویر صفحه محدود می‌شود.')),
+          for (final item in choices.entries)
+            ListTile(title: Text(item.value), trailing: current == item.key ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(context, item.key)),
+        ],
+      ));
+      if (!mounted || next == null || next == current) return;
+      await bridge.invokeMethod<bool>('setLockDelay', {'seconds': next});
+      _lockMessage('قفل برنامه • ${choices[next]}');
+    } on PlatformException catch (e) {
+      _lockMessage(e.message ?? 'قفل دستگاه در دسترس نیست.');
+    } on MissingPluginException {
+      _lockMessage('قفل دستگاه در این نسخه در دسترس نیست.');
+    }
+  }
+
+  void _lockMessage(String text) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
   Future<void> _showMonitoringSettings() async {
     var enabled = _monitoringEnabled ?? await MonitoringService.isEnabled();
     var busy = false;
@@ -212,11 +248,19 @@ class _ServersPageState extends State<ServersPage> with _QuickAccess<ServersPage
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('پایش پس‌زمینه'),
+          title: const Text('امنیت و پایش'),
           content: SingleChildScrollView(child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.fingerprint),
+                title: const Text('قفل برنامه و بیومتریک'),
+                trailing: const Icon(Icons.chevron_left),
+                onTap: _lockSettings,
+              ),
+              const Divider(),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 value: enabled,
@@ -509,7 +553,7 @@ class _ServersPageState extends State<ServersPage> with _QuickAccess<ServersPage
               icon: const Icon(Icons.folder_copy_outlined),
             ),
             IconButton(
-              tooltip: 'پایش پس‌زمینه',
+              tooltip: 'امنیت و پایش پس‌زمینه',
               onPressed: _showMonitoringSettings,
               icon: Icon(
                 _monitoringEnabled == false
