@@ -63,8 +63,7 @@ public sealed class OdinVaultReplicaStorage(
 
         if (!response.IsSuccessStatusCode)
         {
-            var body = await response.Content.ReadAsStringAsync(cancellationToken);
-            throw new HttpRequestException($"Replica upload failed with {(int)response.StatusCode}: {body}");
+            throw new HttpRequestException($"Replica upload failed with HTTP {(int)response.StatusCode}.");
         }
 
         var result = await response.Content.ReadFromJsonAsync<ReplicaUploadResponse>(cancellationToken: cancellationToken)

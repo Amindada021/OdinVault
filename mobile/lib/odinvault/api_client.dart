@@ -49,6 +49,9 @@ class OdinVaultApiClient {
         )) {
     _dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) {
+        if (options.path == '/api/health') {
+          options.headers.remove('X-OdinVault-Key');
+        }
         if (kDebugMode) debugPrint('[OdinVault] ${options.method} ${safeRequestUri(options.uri)}');
         handler.next(options);
       },

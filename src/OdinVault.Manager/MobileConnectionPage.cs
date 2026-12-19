@@ -229,7 +229,7 @@ internal sealed class MobileConnectionPage : UserControl
         content.Controls.Add(Description("Port و خود Agent را جداگانه تست کنید. نتیجه هر تست در Modal نمایش داده می‌شود."), 0, 1);
         content.Controls.Add(Description(
             "• بررسی Port: اتصال TCP به Host/Port\r\n" +
-            "• تست Agent: بررسی /api/health به همراه API Key"), 0, 2);
+            "• تست Agent: بررسی /api/health بدون ارسال کلید"), 0, 2);
 
         var actions = new FlowLayoutPanel
         {

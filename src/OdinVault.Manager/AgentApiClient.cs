@@ -16,13 +16,13 @@ internal sealed class AgentApiClient : IDisposable
 
     public AgentApiClient()
     {
-        _httpClient = new HttpClient
+        _httpClient = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             BaseAddress = new Uri("http://127.0.0.1:5188/"),
             Timeout = TimeSpan.FromSeconds(30)
         };
 
-        _longRunningHttpClient = new HttpClient
+        _longRunningHttpClient = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             BaseAddress = _httpClient.BaseAddress,
             Timeout = Timeout.InfiniteTimeSpan
@@ -410,14 +410,13 @@ internal sealed class AgentApiClient : IDisposable
             throw new InvalidOperationException("آدرس Agent معتبر نیست.");
         }
 
-        using var client = new HttpClient
+        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             BaseAddress = new Uri(uri.GetLeftPart(UriPartial.Authority).TrimEnd('/') + "/"),
             Timeout = TimeSpan.FromSeconds(8)
         };
 
         using var request = new HttpRequestMessage(HttpMethod.Get, "api/health");
-        request.Headers.TryAddWithoutValidation("X-OdinVault-Key", LoadApiKey());
 
         try
         {

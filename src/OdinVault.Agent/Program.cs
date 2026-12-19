@@ -46,7 +46,8 @@ builder.Services.AddSingleton(new ReplicaSettings(dataDirectory, replicaDirector
 builder.Services.AddSingleton(googleDriveOptions);
 builder.Services.AddSingleton<GoogleDriveOAuthService>();
 builder.Services.AddSingleton<GoogleDrivePairingStateStore>();
-builder.Services.AddHttpClient("OdinVaultReplica", client => client.Timeout = Timeout.InfiniteTimeSpan);
+builder.Services.AddHttpClient("OdinVaultReplica", client => client.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddOpenApi();
 builder.Services.AddDbContext<OdinVaultDbContext>(options =>
     options.UseSqlite($"Data Source={Path.Combine(dataDirectory, "odinvault.db")}"));
