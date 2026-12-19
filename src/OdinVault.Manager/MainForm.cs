@@ -83,6 +83,8 @@ internal sealed class MainForm : Form
     private readonly DataGridView _backupHistoryGrid = new();
     private readonly ComboBox _backupDatabaseFilter = new();
     private readonly ComboBox _backupStatusFilter = new();
+    private readonly CheckBox _downloadable = new() { Text = "فقط قابل دانلود", AutoSize = true, Padding = new Padding(3) };
+    private readonly Label _historyCount = new() { AutoSize = true, Padding = new Padding(3) };
     private BackupOverviewResponse? _backupOverview;
 
     internal bool IsOdinDarkTheme =>
@@ -616,7 +618,7 @@ internal sealed class MainForm : Form
         kpis.Controls.Add(BuildKpiCard("دیتابیس‌های محافظت‌شده", _protectedValue, "از کل دیتابیس‌های فعال"), 0, 0);
         kpis.Controls.Add(BuildKpiCard("خطاهای ۲۴ ساعت اخیر", _failedValue, "عملیات ناموفق یا متوقف‌شده"), 1, 0);
         kpis.Controls.Add(BuildKpiCard("عملیات فعال", _activeJobsValue, "در صف یا در حال اجرا"), 2, 0);
-        kpis.Controls.Add(BuildKpiCard("فضای آزاد بکاپ", _storageValue, "فضای مقصد محلی Agent"), 3, 0);
+        kpis.Controls.Add(BuildKpiCard("فضای آزاد بکاپ", _storageValue, "فضای مقصد محلی سرویس"), 3, 0);
         root.Controls.Add(kpis, 0, 1);
 
         var chartsContainer = new TableLayoutPanel
@@ -813,7 +815,9 @@ internal sealed class MainForm : Form
 
     private static string FormatChartDate(DateTime utc)
     {
-        var local = utc.Kind == DateTimeKind.Utc ? utc.ToLocalTime() : utc;
+        var local = utc.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime()
+            : utc.ToLocalTime();
         var calendar = new System.Globalization.PersianCalendar();
         return $"{calendar.GetMonth(local):00}/{calendar.GetDayOfMonth(local):00}";
     }
@@ -1020,7 +1024,7 @@ internal sealed class MainForm : Form
         var succeeded = item.Status == 2;
         var verifyFailed = item.VerificationStatus == 3;
         var statusText = succeeded
-            ? verifyFailed ? "موفق؛ Verify ناموفق" : "موفق"
+            ? verifyFailed ? "فایل ساخته شد، بررسی سلامت ناموفق" : "موفق"
             : item.Status == 3 ? "ناموفق" : "در حال انجام";
 
         var panel = new Panel
@@ -1076,7 +1080,9 @@ internal sealed class MainForm : Form
 
     private static string FormatDashboardTime(DateTime utc)
     {
-        var local = utc.Kind == DateTimeKind.Utc ? utc.ToLocalTime() : utc;
+        var local = utc.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime()
+            : utc.ToLocalTime();
         var calendar = new System.Globalization.PersianCalendar();
         return $"{calendar.GetYear(local):0000}/{calendar.GetMonth(local):00}/{calendar.GetDayOfMonth(local):00} {local:HH:mm}";
     }
@@ -1148,10 +1154,14 @@ internal sealed class MainForm : Form
         });
         root.Controls.Add(toolbar, 0, 0);
 
+        _downloadable.CheckedChanged += (_, _) => ApplyBackupsFilters();
+        toolbar.Controls.Add(_downloadable);
+        toolbar.Controls.Add(_historyCount);
+        toolbar.AutoScroll = true;
         ConfigureJobsGrid();
         ConfigureBackupHistoryGrid();
 
-        root.Controls.Add(BuildBackupsSection("Jobها", _jobsGrid), 0, 1);
+        root.Controls.Add(BuildBackupsSection("عملیات بکاپ", _jobsGrid), 0, 1);
         root.Controls.Add(BuildBackupsSection("تاریخچه بکاپ", _backupHistoryGrid), 0, 2);
 
         return root;
@@ -1198,6 +1208,16 @@ internal sealed class MainForm : Form
         _jobsGrid.Columns.Add("Error", "خطا");
     }
 
+    private static string? DownloadBlock(BackupHistoryOverviewResponse backup) => backup switch
+    {
+        { Status: 3 } => "ساخت بکاپ ناموفق بود. ستون خطا و مسیر ذخیره را بررسی کنید.",
+        { Status: not 2 } => "ساخت بکاپ کامل نشده است. پس از پایان عملیات F5 را بزنید.",
+        { VerificationStatus: 3 } => "بررسی سلامت ناموفق بود. یک بکاپ سالم دیگر انتخاب کنید.",
+        { VerificationStatus: 1 } => "بررسی سلامت هنوز تمام نشده است. کمی بعد F5 را بزنید.",
+        { LocalFileAvailable: false } => "نسخه محلی در دسترس نیست. مسیر ذخیره و مقصدهای نسخه دوم را بررسی کنید.",
+        _ => null
+    };
+
     private void ConfigureBackupHistoryGrid()
     {
         ConfigureReadOnlyGrid(_backupHistoryGrid);
@@ -1205,19 +1225,27 @@ internal sealed class MainForm : Form
         _backupHistoryGrid.Columns.Add("Database", "دیتابیس");
         _backupHistoryGrid.Columns.Add("Date", "زمان");
         _backupHistoryGrid.Columns.Add("Status", "وضعیت");
-        _backupHistoryGrid.Columns.Add("Verify", "Verify");
+        _backupHistoryGrid.Columns.Add("Verify", "سلامت");
         _backupHistoryGrid.Columns.Add("Size", "حجم");
         _backupHistoryGrid.Columns.Add("Duration", "مدت");
-        _backupHistoryGrid.Columns.Add("Local", "فایل Local");
+        _backupHistoryGrid.Columns.Add("Local", "فایل محلی");
         _backupHistoryGrid.Columns.Add("Error", "خطا");
         _backupHistoryGrid.Columns.Add(new DataGridViewButtonColumn { Name = "Download", HeaderText = "دریافت" });
+        _backupHistoryGrid.Columns["Download"]!.DisplayIndex = 1;
+        _backupHistoryGrid.Columns["Date"]!.MinimumWidth = LogicalToDeviceUnits(155);
+        _backupHistoryGrid.Columns["Download"]!.MinimumWidth = LogicalToDeviceUnits(78);
         _backupHistoryGrid.CellContentClick += async (_, e) =>
         {
             if (e.RowIndex < 0 || e.ColumnIndex != _backupHistoryGrid.Columns["Download"]!.Index ||
                 _backupHistoryGrid.Rows[e.RowIndex].Tag is not Guid id) return;
             var backup = _backupOverview?.Backups.FirstOrDefault(b => b.Id == id);
-            if (backup is { Status: 2, LocalFileAvailable: true, VerificationStatus: not (1 or 3) })
-                await _api.DownloadBackupAsync(id, backup.SizeBytes);
+            if (backup == null) return;
+            if (DownloadBlock(backup) is string reason)
+            {
+                OdinDialog.Show(this, reason, "دلیل در دسترس نبودن دانلود");
+                return;
+            }
+            await _api.DownloadBackupAsync(id, backup.SizeBytes);
         };
     }
 
@@ -1335,19 +1363,19 @@ internal sealed class MainForm : Form
             var row = _jobsGrid.Rows[rowIndex];
             row.Tag = job.Id;
             if (job.Status is 3 or 4)
-                row.DefaultCellStyle.ForeColor = Color.FromArgb(155, 55, 55);
+                row.DefaultCellStyle.ForeColor = IsOdinDarkTheme ? Color.FromArgb(252, 165, 165) : Color.FromArgb(155, 55, 55);
             else if (job.Status == 1)
-                row.DefaultCellStyle.ForeColor = Color.FromArgb(45, 95, 155);
+                row.DefaultCellStyle.ForeColor = IsOdinDarkTheme ? Color.FromArgb(147, 197, 253) : Color.FromArgb(45, 95, 155);
         }
 
         var backups = _backupOverview.Backups
             .Where(x => !databaseId.HasValue || x.DatabaseEndpointId == databaseId.Value)
-            .Where(x => statusFilter < 0 ||
-                        statusFilter == 2 && x.Status == 2 ||
-                        statusFilter == 3 && x.Status == 3)
+            .Where(x => statusFilter < 0 || x.Status == statusFilter)
+            .Where(x => !_downloadable.Checked || DownloadBlock(x) == null)
             .OrderByDescending(x => x.StartedAtUtc)
             .ToList();
 
+        _historyCount.Text = backups.Count == 0 ? "بدون نتیجه" : $"{backups.Count} بکاپ";
         _backupHistoryGrid.Rows.Clear();
         foreach (var backup in backups)
         {
@@ -1364,15 +1392,16 @@ internal sealed class MainForm : Form
                 FormatVerificationStatus(backup.VerificationStatus),
                 FormatBytes(backup.SizeBytes),
                 duration,
-                backup.LocalFileAvailable ? "موجود" : "حذف‌شده",
+                backup.LocalFileAvailable ? "موجود" : "ناموجود",
                 backup.Error ?? "—");
 
             var row = _backupHistoryGrid.Rows[rowIndex];
             row.Tag = backup.Id;
-            row.Cells["Download"].Value = backup is { Status: 2, LocalFileAvailable: true, VerificationStatus: not (1 or 3) }
-                ? "دانلود" : "—";
+            var reason = DownloadBlock(backup);
+            row.Cells["Download"].Value = reason == null ? "دانلود" : "چرا؟";
+            row.Cells["Download"].ToolTipText = reason ?? "ذخیره فایل بکاپ روی این رایانه";
             if (backup.Status == 3 || backup.VerificationStatus == 3)
-                row.DefaultCellStyle.ForeColor = Color.FromArgb(155, 55, 55);
+                row.DefaultCellStyle.ForeColor = IsOdinDarkTheme ? Color.FromArgb(252, 165, 165) : Color.FromArgb(155, 55, 55);
         }
     }
 
@@ -1392,7 +1421,7 @@ internal sealed class MainForm : Form
         "backup" => "ساخت بکاپ",
         "verify" => "بررسی سلامت",
         "replicating" => "ارسال نسخه دوم",
-        "retention" => "پاکسازی نگهداری",
+        "retention" => "پاک‌سازی نسخه‌های قدیمی",
         "complete" => "کامل",
         "failed" => "ناموفق",
         "interrupted" => "متوقف‌شده",
@@ -1445,7 +1474,7 @@ internal sealed class MainForm : Form
         _localStorageStatus.Dock = DockStyle.Fill;
         _localStorageStatus.TextAlign = ContentAlignment.MiddleRight;
 
-        local.Controls.Add(WrapStorageMetric("مسیر Local", _localStoragePath), 0, 0);
+        local.Controls.Add(WrapStorageMetric("مسیر محلی", _localStoragePath), 0, 0);
         local.Controls.Add(WrapStorageMetric("فضای آزاد", _localStorageFree), 1, 0);
         local.Controls.Add(WrapStorageMetric("وضعیت", _localStorageStatus), 2, 0);
         root.Controls.Add(local, 0, 0);
@@ -1866,7 +1895,7 @@ internal sealed class MainForm : Form
                 await OpenAlertAsync(_alertsGrid.Rows[e.RowIndex]);
         };
 
-        root.Controls.Add(BuildBackupsSection("Notification Center", _alertsGrid), 0, 1);
+        root.Controls.Add(BuildBackupsSection("فهرست هشدارها", _alertsGrid), 0, 1);
         return root;
     }
 
@@ -2029,9 +2058,9 @@ internal sealed class MainForm : Form
     private static string FormatAlertCategory(string category) => category switch
     {
         "backup" => "بکاپ",
-        "verify" => "Verify",
-        "replica" => "Replica",
-        "job" => "Job",
+        "verify" => "بررسی سلامت",
+        "replica" => "ارسال نسخه دوم",
+        "job" => "عملیات",
         "protection" => "حفاظت",
         "storage" => "فضا",
         "health" => "Agent",
@@ -2112,7 +2141,7 @@ internal sealed class MainForm : Form
         _reportStatusChart.Dock = DockStyle.Fill;
         _reportSizeChart.Dock = DockStyle.Fill;
 
-        _reportStatusChart.ChartTitle = "روند موفق / ناموفق / Verify ناموفق";
+        _reportStatusChart.ChartTitle = "روند بکاپ و خطاهای بررسی سلامت";
         _reportStatusChart.Kind = BackupChartKind.Bar;
         _reportStatusChart.ValueFormatter = value => value.ToString("0");
         _reportStatusChart.Margin = new Padding(6);
@@ -2142,7 +2171,7 @@ internal sealed class MainForm : Form
         _reportDatabaseGrid.Columns.Add("SuccessRate", "نرخ موفقیت");
         _reportDatabaseGrid.Columns.Add("Succeeded", "موفق");
         _reportDatabaseGrid.Columns.Add("Failed", "ناموفق");
-        _reportDatabaseGrid.Columns.Add("Verify", "Verify ناموفق");
+        _reportDatabaseGrid.Columns.Add("Verify", "خطای سلامت");
         _reportDatabaseGrid.Columns.Add("Replica", "ارسال ناموفق");
         _reportDatabaseGrid.Columns.Add("AverageDuration", "میانگین مدت");
         _reportDatabaseGrid.Columns.Add("LatestSize", "آخرین حجم");
@@ -2393,7 +2422,7 @@ internal sealed class MainForm : Form
         }, 0, 3);
         identityContent.Controls.Add(new Label
         {
-            Text = "OdinVault برای اجرای متمرکز Backup Jobها، بررسی سلامت فایل‌های بکاپ، نگهداری محلی و مقصدهای نسخه دوم، گزارش‌گیری و Restore طراحی شده است. Agent مستقل از Manager اجرا می‌شود و Manager مرکز کنترل و مانیتورینگ آن است.",
+            Text = "از صفحه سرورها دیتابیس‌ها را انتخاب کنید و برایشان زمان بکاپ تعیین کنید. سرویس حتی پس از بستن این پنجره کار می‌کند. نتیجه و فایل‌ها در بخش بکاپ و دانلود قرار دارند.",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.TopRight,
             AutoEllipsis = true,
@@ -2460,7 +2489,7 @@ internal sealed class MainForm : Form
             "✓ Replica و مقصدهای ذخیره‌سازی",
             "✓ Google Drive و OdinVault Replica",
             "✓ اپ موبایل و اتصال امن به Agent",
-            "✓ هشدارها و Notification Center",
+            "✓ هشدارها و پیگیری مشکلات",
             "✓ گزارش‌ها، CSV و نمودارهای مدیریتی"
         ];
 
@@ -2492,7 +2521,7 @@ internal sealed class MainForm : Form
         {
             Text =
                 "ساختار اجرا\r\n\r\n" +
-                "Agent  •  اجرای Jobها و API محلی\r\n" +
+                "Agent  •  اجرای عملیات بکاپ و API محلی\r\n" +
                 "Manager  •  کنترل، مانیتورینگ، Restore و تنظیمات\r\n" +
                 "Mobile  •  مشاهده وضعیت و عملیات مجاز از راه دور\r\n\r\n" +
                 "Agent به‌صورت مستقل کار می‌کند؛ بسته شدن Manager باعث توقف زمان‌بندی یا بکاپ‌ها نمی‌شود.",
@@ -2796,7 +2825,7 @@ internal sealed class MainForm : Form
         _settingLanguage.SelectedIndex = UiText.IsPersian(_settings.Language) ? 0 : 1;
         try { _settingMobileUrl.Text = _api.GetMobileBaseUrl(); }
         catch { _settingMobileUrl.Text = "مجوز خواندن نشانی اتصال را بررسی کنید."; }
-        _settingVersion.Text = $"نسخه Manager: {_updates.GetCurrentVersion()}";
+        _settingVersion.Text = $"نسخه مدیریت: {_updates.GetCurrentVersion()}";
     }
 
     private void SaveManagerSettings()
@@ -2871,7 +2900,17 @@ internal sealed class MainForm : Form
         open.Click += (_, _) => RestoreFromTray();
 
         var backupAll = new ToolStripMenuItem("بکاپ همه دیتابیس‌ها الآن");
-        backupAll.Click += async (_, _) => await BackupAllFromTrayAsync();
+        backupAll.Click += async (_, _) =>
+        {
+            if (_wizardOpen || !_refreshButton.Enabled || !Enabled) return;
+            backupAll.Enabled = false;
+            try { await BackupAllFromTrayAsync(); }
+            finally { if (!IsDisposed) backupAll.Enabled = true; }
+        };
+        var history = new ToolStripMenuItem("تاریخچه و دانلود بکاپ");
+        history.Click += (_, _) => { RestoreFromTray(); ShowPage("backups"); };
+        var guide = new ToolStripMenuItem("راهنما و عیب‌یابی");
+        guide.Click += (_, _) => { RestoreFromTray(); ShowPage("help"); };
 
         var refresh = new ToolStripMenuItem("بروزرسانی وضعیت");
         refresh.Click += async (_, _) =>
@@ -2880,7 +2919,7 @@ internal sealed class MainForm : Form
             await RefreshAllAsync();
         };
 
-        var exit = new ToolStripMenuItem("خروج از Manager");
+        var exit = new ToolStripMenuItem("بستن مدیریت (سرویس فعال می‌ماند)");
         exit.Click += (_, _) =>
         {
             _allowExit = true;
@@ -2888,6 +2927,8 @@ internal sealed class MainForm : Form
         };
 
         menu.Items.Add(open);
+        menu.Items.Add(history);
+        menu.Items.Add(guide);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(backupAll);
         menu.Items.Add(refresh);
@@ -2909,7 +2950,7 @@ internal sealed class MainForm : Form
         if (showNotification && _settings.ShowTrayNotifications)
         {
             _trayIcon.BalloonTipTitle = "OdinVault";
-            _trayIcon.BalloonTipText = "Manager در System Tray فعال است. Agent و زمان‌بندی‌ها مستقل به کار ادامه می‌دهند.";
+            _trayIcon.BalloonTipText = "برنامه کنار ساعت ویندوز است. سرویس بکاپ و زمان‌بندی‌ها به کار ادامه می‌دهند.";
             _trayIcon.BalloonTipIcon = ToolTipIcon.Info;
             _trayIcon.ShowBalloonTip(3000);
         }
@@ -2938,6 +2979,9 @@ internal sealed class MainForm : Form
                 return;
             }
 
+            if (IsDisposed || !OdinDialog.Confirm(Visible ? this : null,
+                $"برای هر {databases.Count} دیتابیس فعال بکاپ گرفته شود؟ قوانین نگهداری و ارسال نسخه دوم اجرا می‌شوند.",
+                "بکاپ گروهی")) return;
             var succeeded = 0;
             var failed = 0;
 
@@ -3089,6 +3133,8 @@ internal sealed class MainForm : Form
                 ? Color.FromArgb(51, 65, 85)
                 : Color.FromArgb(248, 250, 252);
             grid.ColumnHeadersDefaultCellStyle.ForeColor = primary;
+            grid.AlternatingRowsDefaultCellStyle.BackColor = dark
+                ? Color.FromArgb(36, 49, 68) : Color.FromArgb(250, 252, 255);
             grid.DefaultCellStyle.BackColor = surface;
             grid.DefaultCellStyle.ForeColor = primary;
             grid.DefaultCellStyle.SelectionBackColor = dark
@@ -3357,9 +3403,19 @@ internal sealed class MainForm : Form
         _grid.Columns.Add("BackupSize", "حجم");
         _grid.Columns.Add("Enabled", "فعال");
 
+        foreach (DataGridViewColumn column in _grid.Columns)
+            column.MinimumWidth = LogicalToDeviceUnits(column.Name switch
+            {
+                "Name" or "Server" or "Database" or "Schedule" => 126,
+                "LastBackup" => 158,
+                "Favorite" => 44,
+                "Enabled" or "Selected" => 65,
+                _ => 86
+            });
+
         _grid.CellDoubleClick += async (_, e) =>
         {
-            if (e.RowIndex >= 0 && e.ColumnIndex != _grid.Columns["Favorite"]!.Index && _grid.Rows[e.RowIndex].Tag is Guid id)
+            if (e.RowIndex >= 0 && e.ColumnIndex != _grid.Columns["Selected"]!.Index && e.ColumnIndex != _grid.Columns["Favorite"]!.Index && _grid.Rows[e.RowIndex].Tag is Guid id)
                 await ShowDatabaseDetailsAsync(id);
         };
     }
@@ -3842,7 +3898,7 @@ internal sealed class MainForm : Form
         grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(241, 244, 248);
         grid.Columns.Add("Date", "زمان");
         grid.Columns.Add("Status", "وضعیت");
-        grid.Columns.Add("Verify", "Verify");
+        grid.Columns.Add("Verify", "سلامت");
         grid.Columns.Add("Size", "حجم");
         grid.Columns.Add("Duration", "مدت");
         grid.Columns.Add("Local", "Local");
@@ -3859,7 +3915,7 @@ internal sealed class MainForm : Form
                 FormatVerificationStatus(backup.VerificationStatus),
                 FormatBytes(backup.SizeBytes),
                 duration,
-                backup.LocalFileAvailable ? "موجود" : "حذف‌شده");
+                backup.LocalFileAvailable ? "موجود" : "ناموجود");
         }
 
         card.Controls.Add(grid, 0, 1);
@@ -4381,7 +4437,8 @@ internal sealed class EditDatabaseForm : Form
             FlowDirection = FlowDirection.RightToLeft,
             AutoSize = true
         };
-        checks.Controls.AddRange([_enabled, _verify, _trustCertificate, _clearPassword]);
+        checks.Controls.AddRange([_enabled, _verify]);
+        UiLayout.AdvancedOptions(checks, _trustCertificate, _clearPassword);
         panel.Controls.Add(checks, 0, 9);
         panel.SetColumnSpan(checks, 2);
 
@@ -4539,7 +4596,8 @@ internal sealed class AddDatabaseForm : Form
             FlowDirection = FlowDirection.RightToLeft,
             AutoSize = true
         };
-        checks.Controls.AddRange([_enabled, _verify, _trustCertificate]);
+        checks.Controls.AddRange([_enabled, _verify]);
+        UiLayout.AdvancedOptions(checks, _trustCertificate);
         panel.Controls.Add(checks, 0, 9);
         panel.SetColumnSpan(checks, 2);
 

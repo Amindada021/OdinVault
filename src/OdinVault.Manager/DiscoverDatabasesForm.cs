@@ -89,7 +89,8 @@ internal sealed class DiscoverDatabasesForm : Form
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.RightToLeft
         };
-        checks.Controls.AddRange([_verify, _trustCertificate]);
+        checks.Controls.Add(_verify);
+        UiLayout.AdvancedOptions(checks, _trustCertificate);
         fields.Controls.Add(checks, 3, 3);
 
         root.Controls.Add(fields, 0, 0);

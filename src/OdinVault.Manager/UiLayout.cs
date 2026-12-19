@@ -50,6 +50,25 @@ internal static class UiLayout
         Fit();
     }
 
+    internal static void AdvancedOptions(FlowLayoutPanel panel, params CheckBox[] options)
+    {
+        var toggle = new Button { AutoSize = true, Text = "گزینه‌های پیشرفته ▾" };
+        panel.Controls.Add(toggle);
+        panel.Controls.AddRange(options);
+        panel.SetFlowBreak(toggle, true);
+        panel.AutoScroll = true;
+        void ShowOptions(bool expanded)
+        {
+            foreach (var option in options) option.Visible = expanded;
+            toggle.Text = expanded ? "بستن گزینه‌های پیشرفته ▴"
+                : options.Any(x => x.Checked) ? "پیشرفته (گزینه فعال) ▾" : "گزینه‌های پیشرفته ▾";
+        }
+        // Existing certificate exceptions must remain visible on entry.
+        var open = options.Any(x => x.Checked);
+        ShowOptions(open);
+        toggle.Click += (_, _) => ShowOptions(open = !open);
+    }
+
     internal static Control FolderInput(TextBox path)
     {
         var panel = new Panel();

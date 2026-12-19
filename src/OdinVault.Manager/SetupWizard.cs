@@ -21,7 +21,7 @@ internal sealed class SetupWizard : Form
     private readonly CheckBox trust = new() { Text = "پیشرفته • اعتماد به گواهی SQL بدون بررسی زنجیره", AutoSize = true };
     private readonly ComboBox names = new() { DropDownStyle = ComboBoxStyle.DropDownList, RightToLeft = RightToLeft.No };
     private readonly TextBox folder = new() { RightToLeft = RightToLeft.No };
-    private readonly ScheduleEditor schedule = new();
+    private readonly ScheduleEditor schedule = new() { Height = 190 };
     private readonly NumericUpDown keep = new() { Minimum = 1, Maximum = 1000, Value = 7 };
     private readonly TextBox address = new() { RightToLeft = RightToLeft.No };
     private readonly TextBox key = new() { RightToLeft = RightToLeft.No, ReadOnly = true, UseSystemPasswordChar = true };
@@ -108,7 +108,7 @@ internal sealed class SetupWizard : Form
         foreach (Control control in body.Controls)
         {
             if (control is Label) control.MaximumSize = new Size(width, 0);
-            else if (control is TextBoxBase or ComboBox) control.Width = width;
+            else if (control is TextBoxBase or ComboBox or ScheduleEditor) control.Width = width;
         }
     }
 
@@ -370,7 +370,7 @@ internal sealed class SetupWizard : Form
                 }
                 names.SelectedIndex = 0;
                 var machine = host.Text.Trim().Split('\\', ',')[0];
-                remote = !new[] { "localhost", Environment.MachineName, "(local)", System.Net.Dns.GetHostName() }
+                remote = !new[] { "localhost", Environment.MachineName, "(local)", ".", "127.0.0.1", "::1" }
                     .Contains(machine, StringComparer.OrdinalIgnoreCase);
                 folder.Text = remote ? "" : LocalFolder;
                 Render(2);
