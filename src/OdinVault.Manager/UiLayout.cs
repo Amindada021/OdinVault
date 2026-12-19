@@ -39,7 +39,7 @@ internal static class UiLayout
         if (control is Form form)
             form.RightToLeftLayout = rtl;
 
-        if (control is TableLayoutPanel table)
+        if (control is TableLayoutPanel table && table.Tag as string != "shell")
             ApplyTableDirection(table, rtl);
 
         if (control is FlowLayoutPanel flow)

@@ -30,7 +30,7 @@ internal sealed class MainForm : Form
     private readonly Button _updateButton = new();
     private readonly Panel _contentHost = new();
     private readonly Label _pageTitle = new();
-    private readonly Dictionary<string, ReaLTaiizor.Controls.HopeButton> _navigationButtons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Button> _navigationButtons = new(StringComparer.Ordinal);
     private readonly Label _protectedValue = new();
     private readonly Label _failedValue = new();
     private readonly Label _activeJobsValue = new();
@@ -59,7 +59,6 @@ internal sealed class MainForm : Form
     private readonly CheckBox _settingAutoUpdate = new();
     private readonly ComboBox _settingTheme = new();
     private readonly ComboBox _settingLanguage = new();
-    private FlowLayoutPanel? _navigationHost;
     private string _currentPageKey = "dashboard";
     private readonly TextBox _settingMobileUrl = new();
     private readonly Label _settingVersion = new();
@@ -102,7 +101,7 @@ internal sealed class MainForm : Form
         MaximizeBox = true;
         MinimizeBox = true;
         AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new Size(1180, 760);
+        MinimumSize = new Size(640, 440);
         Size = new Size(1440, 900);
         Font = new Font("Segoe UI", 10F);
         ApplyFormDirection();
@@ -111,11 +110,25 @@ internal sealed class MainForm : Form
         ApplyLanguage();
         Deactivate += (_, _) => _mobilePage?.HideApiKey();
         KeyPreview = true;
-        KeyDown += (_, e) =>
+        KeyDown += async (_, e) =>
         {
+            if (e.KeyData == Keys.F1)
+            {
+                e.SuppressKeyPress = true;
+                ShowPage("help");
+                return;
+            }
             if (e.KeyData != Keys.F5 || !_refreshButton.Enabled) return;
             e.SuppressKeyPress = true;
-            _refreshButton.PerformClick();
+            switch (_currentPageKey)
+            {
+                case "backups": await RefreshBackupsPageAsync(); break;
+                case "storage": await RefreshStoragePageAsync(); break;
+                case "alerts": await RefreshAlertsPageAsync(); break;
+                case "reports": await RefreshReportsPageAsync(); break;
+                case "databases" when _currentDetailsDatabaseId is Guid id: await ShowDatabaseDetailsAsync(id); break;
+                default: await RefreshAllAsync(); break;
+            }
         };
 
         ConfigureTray();
@@ -140,7 +153,7 @@ internal sealed class MainForm : Form
             if (IsDisposed) return;
             _statusTimer.Start();
 
-            if (_settings.CheckForUpdatesOnStart)
+            if (!needsSetup && _settings.CheckForUpdatesOnStart)
                 await CheckForUpdatesAsync(silent: true);
 
             if (_settings.StartMinimizedToTray)
@@ -164,6 +177,7 @@ internal sealed class MainForm : Form
             _statusTimer.Dispose();
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
+            _compactMenu.Dispose();
             _api.Dispose();
             _updates.Dispose();
         };
@@ -195,234 +209,200 @@ internal sealed class MainForm : Form
         ApplyThemeRecursive(control, true, Color.FromArgb(15, 23, 42), Color.FromArgb(30, 41, 59),
             Color.FromArgb(241, 245, 249), Color.FromArgb(190, 202, 220), Color.FromArgb(71, 85, 105));
 
+    private readonly Label _pageHint = new() { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight };
+    private readonly Button _menu = new() { Text = "☰   فهرست", Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat };
+    private readonly ContextMenuStrip _compactMenu = new();
+    private Control? _guidePage;
+    private readonly Panel _viewport = new() { Dock = DockStyle.Fill, AutoScroll = true, RightToLeft = RightToLeft.No };
+    private readonly Dictionary<string, string> _icons = new()
+    {
+        ["dashboard"] = "⌂", ["databases"] = "▤", ["backups"] = "↓", ["restore"] = "↶",
+        ["alerts"] = "⚠", ["reports"] = "▥", ["storage"] = "◫", ["mobile"] = "▯",
+        ["settings"] = "⚙", ["help"] = "?", ["about"] = "ⓘ"
+    };
+
     private void BuildUi()
     {
-        BackColor = Color.FromArgb(246, 248, 252);
-
         var shell = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 3,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty,
-            BackColor = Color.FromArgb(246, 248, 252)
+            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Tag = "shell",
+            Margin = Padding.Empty, Padding = Padding.Empty, BackColor = Color.FromArgb(246, 248, 252)
         };
-        shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
-        shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 92));
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 218));
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 100));
         shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         Controls.Add(shell);
-
-        shell.Controls.Add(BuildTopNavigation(), 0, 0);
+        var rail = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Color.White,
+            Margin = Padding.Empty, Padding = new Padding(12, 6, 12, 14)
+        };
+        rail.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
+        rail.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        rail.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        shell.Controls.Add(rail, 0, 0);
+        shell.SetRowSpan(rail, 2);
+        rail.Controls.Add(new Label
+        {
+            Text = "OdinVault", Font = new Font(Font.FontFamily, 19, FontStyle.Bold),
+            ForeColor = Color.FromArgb(37, 99, 235), TextAlign = ContentAlignment.MiddleCenter, Dock = DockStyle.Fill
+        }, 0, 0);
+        var navigation = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+            AutoScroll = true, Margin = Padding.Empty, BackColor = Color.White
+        };
+        rail.Controls.Add(navigation, 0, 1);
+        foreach (var key in _icons.Keys)
+        {
+            var button = new Button
+            {
+                Height = 44, Width = 165, TextAlign = ContentAlignment.MiddleRight,
+                FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Padding = new Padding(6, 0, 6, 0),
+                Margin = new Padding(2, key is "alerts" or "storage" or "settings" ? 16 : 2, 2, 2),
+                Font = new Font("Segoe UI", 10f, FontStyle.Bold)
+            };
+            button.FlatAppearance.BorderSize = 0;
+            button.Click += (_, _) => ShowPage(key);
+            _navigationButtons.Add(key, button);
+            navigation.Controls.Add(button);
+            _compactMenu.Items.Add(key, null, (_, _) => ShowPage(key)).Name = key;
+        }
+        navigation.SizeChanged += (_, _) =>
+        {
+            foreach (var button in _navigationButtons.Values)
+                button.Width = Math.Max(90, navigation.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 8);
+        };
+        _sidebarAgentStatus.Dock = DockStyle.Fill;
+        _sidebarAgentStatus.Text = "در حال بررسی سرویس";
+        _sidebarAgentStatus.TextAlign = ContentAlignment.MiddleCenter;
+        _sidebarAgentStatus.Cursor = Cursors.Hand;
+        _sidebarAgentStatus.Click += async (_, _) => await ShowSetupAsync();
+        rail.Controls.Add(_sidebarAgentStatus, 0, 2);
 
         var header = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            ColumnCount = 2,
-            RowCount = 2,
-            Margin = Padding.Empty,
-            Padding = new Padding(30, 14, 30, 8),
-            BackColor = Color.FromArgb(246, 248, 252)
+            Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 2, Padding = new Padding(14, 8, 14, 4), Tag = "shell"
         };
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
-        header.RowStyles.Add(new RowStyle(SizeType.Percent, 62));
-        header.RowStyles.Add(new RowStyle(SizeType.Percent, 38));
-
-        _pageTitle.Text = UiText.Get("page.dashboard", _settings.Language);
-        _pageTitle.AutoSize = false;
-        _pageTitle.Dock = DockStyle.Fill;
-        _pageTitle.Font = new Font(Font.FontFamily, 22F, FontStyle.Bold);
-        _pageTitle.TextAlign = ContentAlignment.BottomRight;
-        _pageTitle.ForeColor = Color.FromArgb(30, 41, 59);
-
-        _agentStatus.Text = UiText.Get("agent.checking", _settings.Language);
-        _agentStatus.AutoSize = false;
-        _agentStatus.Dock = DockStyle.Fill;
-        _agentStatus.TextAlign = ContentAlignment.BottomLeft;
-        _agentStatus.Font = new Font(Font.FontFamily, 9.5F, FontStyle.Bold);
-
-        _lastRefresh.Text = "";
-        _lastRefresh.AutoSize = false;
-        _lastRefresh.Dock = DockStyle.Fill;
-        _lastRefresh.TextAlign = ContentAlignment.TopLeft;
-        _lastRefresh.ForeColor = Color.FromArgb(100, 116, 139);
-
-        var subtitle = new Label
-        {
-            Text = UiText.Get("shell.subtitle", _settings.Language),
-            AutoSize = false,
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.TopRight,
-            ForeColor = Color.FromArgb(100, 116, 139),
-            Font = new Font(Font.FontFamily, 9.5F)
-        };
-
-        header.Controls.Add(_pageTitle, 0, 0);
-        header.Controls.Add(_agentStatus, 1, 0);
-        header.Controls.Add(subtitle, 0, 1);
-        header.Controls.Add(_lastRefresh, 1, 1);
-        shell.Controls.Add(header, 0, 1);
-
-        var contentFrame = new Panel
-        {
-            Dock = DockStyle.Fill,
-            Padding = new Padding(30, 8, 30, 28),
-            Margin = Padding.Empty,
-            BackColor = Color.FromArgb(246, 248, 252)
-        };
-
-        _contentHost.Dock = DockStyle.Fill;
-        _contentHost.Margin = Padding.Empty;
-        _contentHost.Padding = Padding.Empty;
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 0));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 64));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 58));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
+        _menu.Click += (_, _) => _compactMenu.Show(_menu, 0, _menu.Height);
+        header.Controls.Add(_menu, 0, 0);
+        _pageTitle.Dock = _agentStatus.Dock = _lastRefresh.Dock = DockStyle.Fill;
+        _pageTitle.Font = new Font(Font.FontFamily, 18f, FontStyle.Bold);
+        _pageTitle.TextAlign = ContentAlignment.MiddleRight;
+        _agentStatus.TextAlign = _lastRefresh.TextAlign = ContentAlignment.MiddleLeft;
+        _agentStatus.Font = new Font(Font.FontFamily, 9.5f, FontStyle.Bold);
+        _agentStatus.Cursor = Cursors.Hand;
+        _agentStatus.Click += async (_, _) => await ShowSetupAsync();
+        _lastRefresh.Font = new Font(Font.FontFamily, 9f);
+        _pageTitle.AutoEllipsis = _lastRefresh.AutoEllipsis = true;
+        header.Controls.Add(_pageTitle, 1, 0);
+        header.Controls.Add(_pageHint, 1, 1);
+        header.Controls.Add(_agentStatus, 2, 0);
+        header.Controls.Add(_lastRefresh, 2, 1);
+        shell.Controls.Add(header, 1, 0);
+        shell.Controls.Add(_viewport, 1, 1);
+        _contentHost.Padding = new Padding(12, 0, 12, 12);
         _contentHost.BackColor = Color.FromArgb(246, 248, 252);
-        contentFrame.Controls.Add(_contentHost);
-        shell.Controls.Add(contentFrame, 0, 2);
-
+        _viewport.Controls.Add(_contentHost);
+        _viewport.SizeChanged += (_, _) => SizeContent();
+        void Adapt()
+        {
+            var compact = ClientSize.Width < LogicalToDeviceUnits(1140);
+            rail.Visible = !compact;
+            _menu.Visible = compact;
+            shell.ColumnStyles[0].Width = compact ? 0 : LogicalToDeviceUnits(218);
+            header.ColumnStyles[0].Width = compact ? LogicalToDeviceUnits(116) : 0;
+            SizeContent();
+        }
+        Resize += (_, _) => Adapt();
+        DpiChanged += (_, _) => Adapt();
+        Adapt();
         ConfigureDatabaseGrid();
         ShowPage("dashboard");
     }
 
-    private Control BuildTopNavigation()
+    private void SizeContent()
     {
-        var bar = new Panel
+        var (w, h) = _currentPageKey switch
         {
-            Dock = DockStyle.Fill,
-            Margin = Padding.Empty,
-            Padding = new Padding(24, 14, 24, 12),
-            BackColor = Color.White
+            "dashboard" => (820, 1020),
+            "settings" => (820, 735),
+            "mobile" => (970, 825),
+            "reports" => (900, 815),
+            "about" => (850, 790),
+            "help" => (640, 660),
+            "restore" => (760, 495),
+            "databases" when _currentDetailsDatabaseId != null => (940, 790),
+            _ => (850, 585)
         };
-
-        var layout = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            RightToLeft = RightToLeft.No,
-            ColumnCount = 3,
-            RowCount = 1,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty,
-            BackColor = Color.White
-        };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 210));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 185));
-
-        var brand = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 2,
-            Margin = Padding.Empty,
-            BackColor = Color.White
-        };
-        brand.RowStyles.Add(new RowStyle(SizeType.Percent, 62));
-        brand.RowStyles.Add(new RowStyle(SizeType.Percent, 38));
-        brand.Controls.Add(new Label
-        {
-            Text = "OdinVault",
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.BottomLeft,
-            ForeColor = Color.FromArgb(15, 23, 42),
-            Font = new Font(Font.FontFamily, 16.5F, FontStyle.Bold),
-            RightToLeft = RightToLeft.No
-        }, 0, 0);
-        brand.Controls.Add(new Label
-        {
-            Text = "Backup Control Center",
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.TopLeft,
-            ForeColor = Color.FromArgb(100, 116, 139),
-            Font = new Font(Font.FontFamily, 8.5F),
-            RightToLeft = RightToLeft.No
-        }, 0, 1);
-        layout.Controls.Add(brand, 0, 0);
-
-        var navigation = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            RightToLeft = UiText.IsPersian(_settings.Language) ? RightToLeft.Yes : RightToLeft.No,
-            FlowDirection = UiText.IsPersian(_settings.Language)
-                ? FlowDirection.RightToLeft
-                : FlowDirection.LeftToRight,
-            WrapContents = false,
-            AutoScroll = true,
-            Margin = Padding.Empty,
-            Padding = new Padding(4, 4, 4, 0),
-            BackColor = Color.White
-        };
-
-        AddNavigationButton(navigation, "dashboard", UiText.Get("nav.dashboard", _settings.Language), 100);
-        AddNavigationButton(navigation, "databases", UiText.Get("nav.databases", _settings.Language), 112);
-        AddNavigationButton(navigation, "backups", UiText.Get("nav.backups", _settings.Language), 96);
-        AddNavigationButton(navigation, "storage", UiText.Get("nav.storage", _settings.Language), 112);
-        AddNavigationButton(navigation, "restore", UiText.Get("nav.restore", _settings.Language), 96);
-        AddNavigationButton(navigation, "alerts", UiText.Get("nav.alerts", _settings.Language), 96);
-        AddNavigationButton(navigation, "reports", UiText.Get("nav.reports", _settings.Language), 96);
-        AddNavigationButton(navigation, "mobile", UiText.Get("nav.mobile", _settings.Language), 112);
-        AddNavigationButton(navigation, "settings", UiText.Get("nav.settings", _settings.Language), 96);
-        AddNavigationButton(navigation, "about", UiText.Get("nav.about", _settings.Language), 92);
-        _navigationHost = navigation;
-        layout.Controls.Add(navigation, 1, 0);
-
-        _sidebarAgentStatus.Text = "● Agent در حال بررسی";
-        _sidebarAgentStatus.Dock = DockStyle.Fill;
-        _sidebarAgentStatus.Padding = new Padding(10, 4, 10, 4);
-        _sidebarAgentStatus.TextAlign = ContentAlignment.MiddleCenter;
-        _sidebarAgentStatus.ForeColor = Color.FromArgb(22, 163, 74);
-        _sidebarAgentStatus.BackColor = Color.FromArgb(240, 253, 244);
-        _sidebarAgentStatus.Font = new Font(Font.FontFamily, 9F, FontStyle.Bold);
-        layout.Controls.Add(_sidebarAgentStatus, 2, 0);
-
-        bar.Controls.Add(layout);
-        return bar;
+        _contentHost.Size = new Size(
+            Math.Max(LogicalToDeviceUnits(w), _viewport.ClientSize.Width - SystemInformation.VerticalScrollBarWidth),
+            Math.Max(LogicalToDeviceUnits(h), _viewport.ClientSize.Height - SystemInformation.HorizontalScrollBarHeight));
     }
 
-    private void AddNavigationButton(
-        FlowLayoutPanel host,
-        string key,
-        string text,
-        int width)
+    private void Caption(string key, string title)
     {
-        var button = new ReaLTaiizor.Controls.HopeButton
-        {
-            Text = text,
-            Width = width,
-            Height = 42,
-            Margin = new Padding(3, 0, 3, 0),
-            Font = new Font(Font.FontFamily, 9.2F, FontStyle.Bold),
-            ButtonType = ReaLTaiizor.Util.HopeButtonType.Default,
-            DefaultColor = Color.White,
-            PrimaryColor = Color.FromArgb(37, 99, 235),
-            TextColor = Color.FromArgb(71, 85, 105),
-            HoverTextColor = Color.FromArgb(37, 99, 235),
-            BorderColor = Color.FromArgb(226, 232, 240),
-            Cursor = Cursors.Hand,
-            RightToLeft = UiText.IsPersian(_settings.Language) ? RightToLeft.Yes : RightToLeft.No
-        };
+        var caption = $"{_icons[key]}    {title}";
+        _navigationButtons[key].Text = caption;
+        _navigationButtons[key].AccessibleName = title;
+        _compactMenu.Items[key]!.Text = caption;
+    }
 
-        button.Click += (_, _) => ShowPage(key);
-        _navigationButtons[key] = button;
-        host.Controls.Add(button);
+    private string PageHint(string key) => key switch
+    {
+        "dashboard" => "برای شروع، راه‌اندازی را بزنید. وضعیت با F5 تازه می‌شود.",
+        "databases" => "برای بکاپ تیک بزنید. برای زمان‌بندی، یک ردیف را انتخاب و ویرایش کنید.",
+        "backups" => "عملیات جاری در بالا و فایل‌های قابل دانلود در تاریخچه پایین صفحه‌اند.",
+        "storage" => "مقصد دوم اختیاری است. مسیر محلی در ویرایش دیتابیس قرار دارد.",
+        "restore" => "بازیابی در یک دیتابیس جدید انجام می‌شود.",
+        "alerts" => "برای پیگیری، روی هشدار دوبار کلیک کنید.",
+        "reports" => "بازه گزارش را انتخاب کنید و نتیجه را در فایل ذخیره کنید.",
+        "mobile" => "گوشی باید به نشانی همین رایانه دسترسی داشته باشد.",
+        "settings" => "ظاهر، رفتار پنجره و راه‌اندازی دوباره را اینجا تنظیم کنید.",
+        "help" => "مشکل را انتخاب کنید و مستقیم به مرحله مربوط بروید.",
+        _ => "نسخه نصب‌شده و امکانات برنامه"
+    };
+
+    private Control BuildGuide()
+    {
+        var list = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(8) };
+        void Row(string title, string hint, EventHandler click)
+        {
+            var index = list.RowStyles.Count;
+            list.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 6));
+            var card = new Panel { Dock = DockStyle.Fill, Margin = new Padding(4, 6, 4, 6), Padding = new Padding(14), BackColor = Color.White };
+            var action = CreateToolbarButton(title);
+            action.AutoSize = false;
+            action.Width = LogicalToDeviceUnits(184);
+            action.Dock = DockStyle.Right;
+            action.Click += click;
+            card.Controls.Add(new Label { Text = hint, Dock = DockStyle.Fill, Padding = new Padding(12, 0, 12, 0), TextAlign = ContentAlignment.MiddleRight });
+            card.Controls.Add(action);
+            list.Controls.Add(card, 0, index);
+        }
+        Row("راه‌اندازی و سرویس", "اگر اولین بار است یا سرویس پاسخ نمی‌دهد، نصب و اتصال را بررسی کنید. مدیریت و سرویس با یک نصب‌کننده عرضه می‌شوند.", async (_, _) => await ShowSetupAsync());
+        Row("اتصال به سرور", "برای افزودن چند دیتابیس از یک سرور، اطلاعات ورود SQL را وارد کنید. حساب ویندوز سرویس ممکن است با حساب شما فرق داشته باشد.", async (_, _) => await DiscoverDatabasesAsync());
+        Row("پوشه و زمان‌بندی", "از ویرایش دیتابیس مسیر را تغییر دهید. سرویس SQL و سرویس بکاپ هر دو باید بتوانند در پوشه بنویسند.", (_, _) => ShowPage("databases"));
+        Row("نتیجه و دانلود", "اگر فایل را نمی‌بینید، وضعیت ساخت و موجود بودن نسخه محلی را در تاریخچه بررسی کنید.", (_, _) => ShowPage("backups"));
+        Row("اتصال گوشی", "روی گوشی از نشانی شبکه رایانه استفاده کنید. localhost روی گوشی به خود گوشی اشاره می‌کند.", (_, _) => ShowPage("mobile"));
+        Row("پشتیبان دوم", "برای نگهداری یک نسخه دیگر، مقصد ارسال یا دریافت را تنظیم کنید. این مرحله برای اولین بکاپ لازم نیست.", (_, _) => { using var dialog = new ReplicaSetupForm(_api); dialog.ShowDialog(this); });
+        return list;
     }
 
     private void ShowPage(string key)
     {
+        _mobilePage?.HideApiKey();
         _currentPageKey = key;
-        foreach (var item in _navigationButtons)
-        {
-            var active = string.Equals(item.Key, key, StringComparison.Ordinal);
-            item.Value.ButtonType = active
-                ? ReaLTaiizor.Util.HopeButtonType.Primary
-                : ReaLTaiizor.Util.HopeButtonType.Default;
-            item.Value.TextColor = active
-                ? Color.White
-                : Color.FromArgb(71, 85, 105);
-            item.Value.HoverTextColor = active
-                ? Color.White
-                : Color.FromArgb(37, 99, 235);
-            item.Value.Invalidate();
-        }
-
+        _currentDetailsDatabaseId = null;
+        _viewport.AutoScrollPosition = Point.Empty;
+        _pageHint.Text = PageHint(key);
+        SizeContent();
         _contentHost.SuspendLayout();
         try
         {
@@ -470,10 +450,24 @@ internal sealed class MainForm : Form
                     _ = RefreshReportsPageAsync();
                     break;
                 case "mobile":
-                    _pageTitle.Text = UiText.Get("page.mobile", _settings.Language);
-                    _mobilePage ??= new MobileConnectionPage(_api, ApplyThemeToContent);
-                    _mobilePage.Reload();
-                    _contentHost.Controls.Add(_mobilePage);
+                    try
+                    {
+                        _pageTitle.Text = UiText.Get("page.mobile", _settings.Language);
+                        _mobilePage ??= new MobileConnectionPage(_api, ApplyThemeToContent);
+                        _mobilePage.Reload();
+                        _contentHost.Controls.Add(_mobilePage);
+                    }
+                    catch (Exception ex)
+                    {
+                        _pageHint.Text = "کلید یا نشانی سرویس خوانده نشد. مجوز حساب ویندوز را بررسی کنید.";
+                        _contentHost.Controls.Add(_guidePage ??= BuildGuide());
+                        ShowError(ex);
+                    }
+                    break;
+                case "help":
+                    _pageTitle.Text = UiText.Get("nav.help", _settings.Language);
+                    _guidePage ??= BuildGuide();
+                    _contentHost.Controls.Add(_guidePage);
                     break;
                 case "about":
                     _pageTitle.Text = UiText.Get("page.about", _settings.Language);
@@ -1900,12 +1894,8 @@ internal sealed class MainForm : Form
 
     private void UpdateAlertNavigationBadge(int unreadCount)
     {
-        if (!_navigationButtons.TryGetValue("alerts", out var button))
-            return;
-
-        button.Text = unreadCount > 0
-            ? $"هشدارها ({unreadCount})"
-            : "هشدارها";
+        var title = UiText.Get("nav.alerts", _settings.Language);
+        Caption("alerts", unreadCount > 0 ? $"{title} ({unreadCount})" : title);
     }
 
     private static string FormatAlertSeverity(string severity) =>
@@ -2690,7 +2680,8 @@ internal sealed class MainForm : Form
             ? 1
             : 0;
         _settingLanguage.SelectedIndex = UiText.IsPersian(_settings.Language) ? 0 : 1;
-        _settingMobileUrl.Text = _api.GetMobileBaseUrl();
+        try { _settingMobileUrl.Text = _api.GetMobileBaseUrl(); }
+        catch { _settingMobileUrl.Text = "مجوز خواندن نشانی اتصال را بررسی کنید."; }
         _settingVersion.Text = $"نسخه Manager: {_updates.GetCurrentVersion()}";
     }
 
@@ -2884,33 +2875,10 @@ internal sealed class MainForm : Form
         UiLayout.SetLanguage(_settings.Language);
         ApplyFormDirection();
 
-        if (_navigationHost is not null)
-        {
-            _navigationHost.RightToLeft = UiText.IsPersian(_settings.Language)
-                ? RightToLeft.Yes
-                : RightToLeft.No;
-            _navigationHost.FlowDirection = UiText.IsPersian(_settings.Language)
-                ? FlowDirection.RightToLeft
-                : FlowDirection.LeftToRight;
-        }
+        foreach (var key in _icons.Keys)
+            Caption(key, UiText.Get($"nav.{key}", _settings.Language));
 
-        var navKeys = new[]
-        {
-            "dashboard", "databases", "backups", "storage", "restore",
-            "alerts", "reports", "mobile", "settings", "about"
-        };
-        foreach (var key in navKeys)
-        {
-            if (_navigationButtons.TryGetValue(key, out var button))
-            {
-                button.Text = UiText.Get($"nav.{key}", _settings.Language);
-                button.RightToLeft = UiText.IsPersian(_settings.Language)
-                    ? RightToLeft.Yes
-                    : RightToLeft.No;
-            }
-        }
-
-        _agentStatus.Text = UiText.Get("agent.checking", _settings.Language);
+        if (string.IsNullOrEmpty(_agentStatus.Text)) _agentStatus.Text = UiText.Get("agent.checking", _settings.Language);
 
         if (_settingLanguage.Items.Count > 0)
         {
@@ -2924,6 +2892,8 @@ internal sealed class MainForm : Form
         }
 
         ApplyDirectionRecursive(this, UiText.IsPersian(_settings.Language), _settings.Language);
+        _viewport.RightToLeft = RightToLeft.No;
+        _contentHost.RightToLeft = UiText.IsPersian(_settings.Language) ? RightToLeft.Yes : RightToLeft.No;
         ShowPage(_currentPageKey);
     }
 
@@ -2954,20 +2924,11 @@ internal sealed class MainForm : Form
         foreach (var item in _navigationButtons)
         {
             var button = item.Value;
-            var active = button.ButtonType == ReaLTaiizor.Util.HopeButtonType.Primary;
-            button.DefaultColor = surface;
-            button.PrimaryColor = dark
-                ? Color.FromArgb(59, 130, 246)
-                : Color.FromArgb(37, 99, 235);
-            button.BorderColor = border;
-            button.TextColor = active
-                ? Color.White
-                : primary;
-            button.HoverTextColor = active
-                ? Color.White
-                : dark
-                    ? Color.FromArgb(147, 197, 253)
-                    : Color.FromArgb(37, 99, 235);
+            var active = item.Key == _currentPageKey;
+            button.BackColor = active ? dark ? Color.FromArgb(35, 69, 107) : Color.FromArgb(226, 239, 255) : surface;
+            button.ForeColor = active ? dark ? Color.FromArgb(189, 221, 255) : Color.FromArgb(19, 77, 157) : primary;
+            button.FlatAppearance.MouseOverBackColor = dark ? Color.FromArgb(48, 71, 100) : Color.FromArgb(233, 241, 252);
+            button.TextAlign = UiText.IsPersian(_settings.Language) ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft;
             button.Invalidate();
         }
 
@@ -2976,8 +2937,8 @@ internal sealed class MainForm : Form
         _contentHost.BackColor = background;
 
         // Preserve the semantic Agent status colors while adapting the badge surface.
-        var offline = _sidebarAgentStatus.Text.Contains("Offline", StringComparison.OrdinalIgnoreCase);
-        var attention = _sidebarAgentStatus.Text.Contains("Attention", StringComparison.OrdinalIgnoreCase);
+        var offline = _sidebarAgentStatus.Text.Contains("پاسخ نمی‌دهد") || _sidebarAgentStatus.Text.Contains("مشکل");
+        var attention = _sidebarAgentStatus.Text.Contains("بررسی");
         _sidebarAgentStatus.ForeColor = offline
             ? (dark ? Color.FromArgb(252, 165, 165) : Color.FromArgb(185, 28, 28))
             : attention
@@ -3048,7 +3009,14 @@ internal sealed class MainForm : Form
         }
         else if (control is Button button && control is not ReaLTaiizor.Controls.HopeButton)
         {
-            if (button.FlatStyle != FlatStyle.System)
+            if (button.Tag as string == "primary")
+            {
+                button.BackColor = Color.FromArgb(27, 91, 177);
+                button.ForeColor = Color.White;
+                button.FlatAppearance.MouseOverBackColor = Color.FromArgb(21, 73, 147);
+                button.FlatAppearance.BorderSize = 0;
+            }
+            else if (button.FlatStyle != FlatStyle.System)
             {
                 button.BackColor = dark ? Color.FromArgb(51, 65, 85) : Color.White;
                 button.ForeColor = primary;
@@ -3283,6 +3251,7 @@ internal sealed class MainForm : Form
             Text = text,
             AutoSize = true,
             Height = 40,
+            Tag = primary ? "primary" : null,
             MinimumSize = new Size(92, 40),
             Padding = new Padding(14, 3, 14, 3),
             FlatStyle = FlatStyle.Flat,
@@ -3351,9 +3320,9 @@ internal sealed class MainForm : Form
 
                 _agentStatus.Text = agentHealthy
                     ? protectionHealthy
-                        ? "● Agent فعال • حفاظت سالم"
-                        : "● Agent فعال • نیاز به بررسی"
-                    : "● Agent مشکل دارد";
+                        ? "● سرویس فعال • حفاظت سالم"
+                        : "● سرویس فعال • نیاز به بررسی"
+                    : "● سرویس مشکل دارد";
 
                 _agentStatus.ForeColor = !agentHealthy
                     ? Color.FromArgb(190, 65, 65)
@@ -3363,9 +3332,9 @@ internal sealed class MainForm : Form
 
                 _sidebarAgentStatus.Text = agentHealthy
                     ? protectionHealthy
-                        ? "● Agent Online"
-                        : "▲ Agent Attention"
-                    : "● Agent Offline";
+                        ? "● سرویس فعال"
+                        : "▲ نیاز به بررسی"
+                    : "● سرویس پاسخ نمی‌دهد";
 
                 _sidebarAgentStatus.ForeColor = !agentHealthy
                     ? Color.FromArgb(185, 28, 28)
@@ -3433,9 +3402,9 @@ internal sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _agentStatus.Text = "● Agent در دسترس نیست";
+            _agentStatus.Text = "● سرویس پاسخ نمی‌دهد";
             _agentStatus.ForeColor = Color.FromArgb(190, 65, 65);
-            _sidebarAgentStatus.Text = "● Agent Offline";
+            _sidebarAgentStatus.Text = "● سرویس پاسخ نمی‌دهد";
             _sidebarAgentStatus.ForeColor = Color.FromArgb(245, 135, 135);
             _trayIcon.Text = "OdinVault • Agent Offline";
 
@@ -3469,11 +3438,14 @@ internal sealed class MainForm : Form
             _currentDetailsDatabaseId = id;
             _pageTitle.Text = $"جزئیات {details.Database.Name}";
 
-            foreach (var item in _navigationButtons)
-                item.Value.BackColor = Color.FromArgb(27, 35, 48);
+            _currentPageKey = "databases";
+            _pageHint.Text = "آخرین بکاپ‌ها، اطلاعات اتصال و برنامه زمانی این دیتابیس";
+            _viewport.AutoScrollPosition = Point.Empty;
+            SizeContent();
 
             _contentHost.Controls.Clear();
             _contentHost.Controls.Add(BuildDatabaseDetailsPage(details));
+            ApplyTheme();
         }
         catch (Exception ex)
         {
