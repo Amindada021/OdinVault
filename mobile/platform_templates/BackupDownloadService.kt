@@ -23,7 +23,11 @@ class BackupDownloadService : Service() {
         val expected = args.getLongExtra("expectedSize", 0).coerceAtLeast(0)
         var verified = false
         fun publish(state: String, bytes: Long = 0, total: Long = expected, speed: Long = 0, error: String = "") {
-            snapshot = mapOf("token" to token, "state" to state, "fileName" to name,
+            snapshot = mapOf(
+                "serverId" to (args.getStringExtra("serverId") ?: ""),
+                "backupId" to (args.getStringExtra("backupId") ?: ""),
+                "databaseName" to (args.getStringExtra("databaseName") ?: "Database"),
+                "token" to token, "state" to state, "fileName" to name,
                 "received" to bytes, "total" to total, "speed" to speed, "error" to error,
                 "verified" to verified, "updatedAt" to System.currentTimeMillis())
         }
@@ -43,12 +47,12 @@ class BackupDownloadService : Service() {
             if (job.snapshot["state"] == "waiting") {
                 prefs.getString(job.token, null)?.let { old ->
                     val archived = java.util.UUID.randomUUID().toString()
-                    val obj = JSONObject(old).put("token", archived)
+                    val obj = runCatching { JSONObject(old).put("token", archived) }.getOrNull() ?: return@let
                     edit.putString(archived, obj.toString())
                 }
             }
             prefs.all.keys.filter { it !in jobs && it != job.token }
-                .sortedByDescending { JSONObject(prefs.getString(it, "{}")!!).optLong("updatedAt") }
+                .sortedByDescending { runCatching { JSONObject(prefs.getString(it, "{}")!!).optLong("updatedAt") }.getOrDefault(0L) }
                 .drop(if (job.snapshot["state"] == "waiting") 48 else 49).forEach { edit.remove(it) }
             edit.putString(job.token, JSONObject(job.snapshot).toString()).apply()
         }
@@ -64,7 +68,9 @@ class BackupDownloadService : Service() {
                 }
                 rows.add(row)
             }
-            return rows.sortedByDescending { (it["updatedAt"] as? Number)?.toLong() ?: 0L }
+            return rows.sortedWith(compareByDescending<Map<String, Any>> { it["token"] == active?.token }
+                .thenByDescending { jobs.containsKey(it["token"] as? String ?: "") }
+                .thenByDescending { (it["updatedAt"] as? Number)?.toLong() ?: 0L })
         }
         fun status(c: Context, token: String) = jobs[token]?.snapshot ?: history(c).find { it["token"] == token }
 
@@ -72,6 +78,8 @@ class BackupDownloadService : Service() {
             val base = requireNotNull(args.getStringExtra("baseUrl")).trimEnd('/')
             val id = requireNotNull(args.getStringExtra("backupId"))
             val token = hex(MessageDigest.getInstance("SHA-256").digest("$base/$id".toByteArray()))
+            val prior = args.getStringExtra("priorToken")
+            require(prior == null || prior == token) { "Agent changed" }
             val current = jobs[token]
             if (current != null) {
                 if (current.snapshot["state"] == "paused") command(c, token, "resume")
@@ -252,11 +260,19 @@ class BackupDownloadService : Service() {
         if (offset > 0) c.setRequestProperty("Range", "bytes=$offset-")
         val code = c.responseCode
         if (code in listOf(408, 429, 500, 502, 503, 504)) throw IOException()
-        if (code !in listOf(200, 206, 416)) throw TransferError("پاسخ سرور HTTP $code")
+        when (code) {
+            401, 403 -> throw TransferError("کلید یا دسترسی Agent را بررسی کنید.")
+            404 -> throw TransferError("فایل بکاپ روی Agent در دسترس نیست.")
+            200, 206, 416 -> Unit
+            else -> throw TransferError("پاسخ سرور HTTP $code")
+        }
         val hash = c.getHeaderField("X-OdinVault-SHA256")?.trim()?.lowercase()
         if (hash != null && !hash.matches(Regex("[a-f0-9]{64}"))) throw TransferError("هش سرور معتبر نیست.")
         val validator = hash ?: c.getHeaderField("Last-Modified")?.let { "date:$it" }
         val range = c.getHeaderField("Content-Range") ?: ""
+        if (hash == null && previous.matches(Regex("[a-f0-9]{64}"))) {
+            throw TransferError("هش مورد انتظار از سرور دریافت نشد.")
+        }
         if (code != 200 && (offset == 0L || validator != previous ||
                 (code == 206 && !range.startsWith("bytes $offset-")) ||
                 (code == 416 && range != "bytes */$offset"))) {

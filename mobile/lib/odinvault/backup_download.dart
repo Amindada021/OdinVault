@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'api_client.dart';
 import 'models.dart';
+import 'server_store.dart';
 
 Future<void> showBackupDownload(BuildContext context, OdinVaultApiClient api,
     {required String databaseName, OdinVaultBackup? backup, String? databaseId}) => showDialog<void>(
@@ -51,7 +52,7 @@ class _BackupDownloadState extends State<_BackupDownload> {
       if (folder == null) throw const OdinVaultApiException('برای ذخیره بکاپ، پوشه OdinVault را بسازید و انتخاب کنید.');
       if (closed) return;
       token = await files.invokeMethod<String>('startBackupDownload', {
-          'baseUrl': widget.api.baseUrl, 'apiKey': widget.api.apiKey, 'backupId': backup!.id,
+          'serverId': widget.api.serverId, 'baseUrl': widget.api.baseUrl, 'apiKey': widget.api.apiKey, 'backupId': backup!.id,
           'fileName': backup!.fileName, 'databaseName': widget.databaseName, 'agentName': widget.api.serverName, 'expectedSize': backup!.sizeBytes ?? 0,
       });
       while (!closed) {
@@ -224,6 +225,29 @@ class _DownloadsPageState extends State<DownloadsPage> with WidgetsBindingObserv
     super.dispose();
   }
 
+  Future<void> retry(Map row) async {
+    try {
+      final servers = await OdinVaultServerStore().load();
+      final server = servers.where((s) => s.id == row['serverId']).firstOrNull;
+      if (!mounted) return;
+      if (server == null) throw StateError('missing server');
+      final api = OdinVaultApiClient(server);
+      final tree = await files.invokeMethod<String>('ensureBackupFolder');
+      if (tree == null || !mounted) return;
+      // The native side compares the address and backup ID with the original token.
+      await files.invokeMethod<String>('startBackupDownload', {
+        'priorToken': row['token'], 'serverId': server.id,
+        'baseUrl': api.baseUrl, 'apiKey': api.apiKey, 'agentName': server.name,
+        'backupId': row['backupId'], 'databaseName': row['databaseName'],
+        'fileName': row['fileName'], 'expectedSize': row['total'],
+      });
+      if (mounted) await refresh();
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('اتصال یا پوشه در دسترس نیست. از صفحه بکاپ دوباره اقدام کنید.')));
+    }
+  }
+
   Future<void> refresh([String? token, String? action]) async {
     timer?.cancel();
     try {
@@ -291,6 +315,10 @@ class _DownloadsPageState extends State<DownloadsPage> with WidgetsBindingObserv
                 ],
                 if (state == 'complete') Text(row['verified'] == true ? 'SHA-256 تأیید شد' : 'بدون هش سرور'),
                 if (row['error'] != '') Text(row['error'] as String),
+                if (const {'interrupted', 'failed', 'cancelled'}.contains(state) &&
+                    (row['token'] as String).length == 64 && row['serverId'] != null)
+                  TextButton.icon(onPressed: () => retry(row), icon: const Icon(Icons.refresh),
+                    label: const Text('ادامه / تلاش دوباره')),
               ],
             )));
           }),

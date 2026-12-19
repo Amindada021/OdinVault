@@ -177,6 +177,8 @@ class MainActivity : FlutterActivity() {
                         return@setMethodCallHandler
                     }
                     val intent = Intent().apply {
+                        putExtra("serverId", call.argument<String>("serverId"))
+                        putExtra("priorToken", call.argument<String>("priorToken"))
                         putExtra("baseUrl", call.argument<String>("baseUrl")); putExtra("apiKey", call.argument<String>("apiKey") ?: "")
                         putExtra("backupId", backupId); putExtra("fileName", call.argument<String>("fileName"))
                         putExtra("databaseName", call.argument<String>("databaseName")); putExtra("agentName", call.argument<String>("agentName") ?: "Agent"); putExtra("expectedSize", call.argument<Number>("expectedSize")?.toLong() ?: 0L)

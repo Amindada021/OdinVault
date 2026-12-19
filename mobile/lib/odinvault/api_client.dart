@@ -38,7 +38,8 @@ String normalizeAgentBaseUrl(String value) {
 
 class OdinVaultApiClient {
   OdinVaultApiClient(OdinVaultServer server, {Duration requestTimeout = const Duration(seconds: 25)})
-      : serverName = server.name,
+      : serverId = server.id,
+        serverName = server.name,
         _dio = Dio(BaseOptions(
           baseUrl: normalizeAgentBaseUrl(server.baseUrl),
           connectTimeout: const Duration(seconds: 10),
@@ -67,6 +68,7 @@ class OdinVaultApiClient {
   }
   final Dio _dio;
   final String serverName;
+  final String serverId;
   String get baseUrl => _dio.options.baseUrl;
   String get apiKey => _dio.options.headers['X-OdinVault-Key']?.toString() ?? '';
 
