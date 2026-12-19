@@ -1,4 +1,4 @@
-#define MyAppName "OdinVault"
+﻿#define MyAppName "OdinVault"
 #ifndef MyAppVersion
   #define MyAppVersion "0.2.26"
 #endif
@@ -17,6 +17,9 @@
 #endif
 
 [Setup]
+WizardStyle=modern
+DisableWelcomePage=no
+DisableReadyPage=no
 AppId={{D83DA5AC-3F02-4A75-A2E1-36F7A690E712}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
@@ -37,6 +40,12 @@ UninstallDisplayIcon={app}\Manager\{#ManagerExeName}
 UninstallDisplayName=OdinVault
 Uninstallable=yes
 CreateUninstallRegKey=yes
+
+[Messages]
+WelcomeLabel1=راه‌اندازی OdinVault
+WelcomeLabel2=این بسته را روی رایانه‌ای نصب کنید که قرار است بکاپ‌ها را مدیریت کند.%n%nسرویس بکاپ حتی وقتی پنجره مدیریت بسته است کار می‌کند. پنجره مدیریت برای انتخاب دیتابیس، زمان‌بندی و بازیابی است.%n%nنصب جداگانه این دو بخش لازم نیست. SQL Server و برنامه اندروید در این بسته نیستند.
+ReadyLabel1=پیش از ادامه، پایان بکاپ و بازیابی را بررسی کنید. سرویس متوقف و پورت 5188 در فایروال مجاز می‌شود.
+FinishedLabel=برای اتصال به SQL Server و گرفتن اولین بکاپ، پنجره مدیریت را باز کنید. راهنمای راه‌اندازی از تنظیمات هم قابل اجراست.
 
 [Files]
 Source: "{#PayloadRoot}\agent\*"; DestDir: "{app}\Agent"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -62,7 +71,7 @@ Filename: "{sys}\sc.exe"; Parameters: "failure {#ServiceName} reset= 86400 actio
 Filename: "{sys}\sc.exe"; Parameters: "failureflag {#ServiceName} 1"; Flags: runhidden waituntilterminated
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""OdinVault Agent"" dir=in action=allow protocol=TCP localport=5188"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "start {#ServiceName}"; Flags: runhidden waituntilterminated
-Filename: "{app}\Manager\{#ManagerExeName}"; Description: "اجرای OdinVault Manager"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Manager\{#ManagerExeName}"; Description: "باز کردن مدیریت و بررسی راه‌اندازی"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{sys}\sc.exe"; Parameters: "config {#ServiceName} start= disabled"; Flags: runhidden waituntilterminated skipifdoesntexist
@@ -72,6 +81,7 @@ Filename: "{sys}\sc.exe"; Parameters: "delete {#ServiceName}"; Flags: runhidden 
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""OdinVault Agent"""; Flags: runhidden waituntilterminated
 
 [Code]
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
