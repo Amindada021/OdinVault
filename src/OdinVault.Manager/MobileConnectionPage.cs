@@ -31,8 +31,11 @@ internal sealed class MobileConnectionPage : UserControl
         UiLayout.Apply(this);
     }
 
+    public void HideApiKey() => _showKey.Checked = false;
+
     public void Reload()
     {
+        HideApiKey();
         LoadCurrentEndpoint();
         _apiKey.Text = _api.GetApiKey();
         UpdatePreview();
@@ -186,7 +189,20 @@ internal sealed class MobileConnectionPage : UserControl
         var copy = CreateButton("کپی API Key");
         copy.Click += (_, _) =>
         {
-            Clipboard.SetText(_apiKey.Text);
+            if (string.IsNullOrWhiteSpace(_apiKey.Text)) return;
+            try
+            {
+                var data = new DataObject();
+                data.SetText(_apiKey.Text);
+                using var marker = new System.IO.MemoryStream(new byte[4]);
+                data.SetData("ExcludeClipboardContentFromMonitorProcessing", false, marker);
+                Clipboard.SetDataObject(data, true);
+            }
+            catch (System.Runtime.InteropServices.ExternalException)
+            {
+                OdinDialog.Show(this, "کپی نشد. دوباره تلاش کنید.", "OdinVault", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             OdinDialog.Show(this, "کلید API کپی شد.", "OdinVault", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
         content.Controls.Add(copy, 0, 5);

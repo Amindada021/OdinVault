@@ -107,6 +107,15 @@ internal sealed class MainForm : Form
 
         BuildUi();
         ApplyLanguage();
+        Deactivate += (_, _) => _mobilePage?.HideApiKey();
+        KeyPreview = true;
+        KeyDown += (_, e) =>
+        {
+            if (e.KeyData != Keys.F5 || !_refreshButton.Enabled) return;
+            e.SuppressKeyPress = true;
+            _refreshButton.PerformClick();
+        };
+
         ConfigureTray();
         ApplyTheme();
 
