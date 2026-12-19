@@ -733,7 +733,7 @@ class AddServerDialog extends StatefulWidget {
   State<AddServerDialog> createState() => _AddServerDialogState();
 }
 
-class _AddServerDialogState extends State<AddServerDialog> {
+class _AddServerDialogState extends State<AddServerDialog> with WidgetsBindingObserver {
   late final name = TextEditingController(text: widget.server?.name ?? '');
   late final url = TextEditingController(text: widget.server?.baseUrl ?? 'http://');
   late final key = TextEditingController(text: widget.server?.apiKey ?? '');
@@ -742,7 +742,21 @@ class _AddServerDialogState extends State<AddServerDialog> {
   bool showKey = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && mounted && showKey) {
+      setState(() => showKey = false);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     name.dispose();
     url.dispose();
     key.dispose();
@@ -896,6 +910,14 @@ class _AgentPageState extends State<AgentPage> {
     final sectionErrors = <String>[];
     try {
       final dbs = await api.databases();
+      if (!mounted || generation != _loadGeneration) return;
+      // Let users open a database while the dashboard sections are loading.
+      if (databases == null) {
+        setState(() {
+          databases = dbs;
+          error = null;
+        });
+      }
 
       var storageTargets = targets ?? const <OdinVaultStorageTarget>[];
       var dashboardValue = dashboard;
@@ -936,12 +958,14 @@ class _AgentPageState extends State<AgentPage> {
         databaseOverviews
           ..clear()
           ..addEntries(overviewValues.map((x) => MapEntry(x.id, x)));
-        selectedDatabaseIds.removeWhere((id) => !dbs.any((db) => db.id == id));
+        if (selectedDatabaseIds.isNotEmpty) {
+          selectedDatabaseIds.retainAll(dbs.map((db) => db.id).toSet());
+        }
       });
     } catch (e) {
-      if (mounted) setState(() => error = OdinVaultApiException.from(e).message);
+      if (mounted && generation == _loadGeneration) setState(() => error = OdinVaultApiException.from(e).message);
     } finally {
-      if (mounted) setState(() => refreshing = false);
+      if (mounted && generation == _loadGeneration) setState(() => refreshing = false);
     }
   }
 
@@ -3429,6 +3453,7 @@ class _ReplicaTargetDialogState extends State<ReplicaTargetDialog> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     name.dispose();
     url.dispose();
     key.dispose();

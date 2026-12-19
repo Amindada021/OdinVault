@@ -116,10 +116,10 @@ void odinVaultBackgroundDispatcher() {
       if (!(prefs.getBool(_monitorEnabledKey) ?? true)) return true;
 
       return await MonitoringService.runNow();
-    } catch (e, stackTrace) {
+    } catch (e) {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_monitorRunErrorKey, e.toString());
-      debugPrint('OdinVault background monitor failed: $e\n$stackTrace');
+      await prefs.setString(_monitorRunErrorKey, 'اجرای پایش ناموفق بود (${e.runtimeType}).');
+      debugPrint('OdinVault background monitor failed: ${e.runtimeType}');
       return false;
     }
   });
@@ -182,7 +182,7 @@ class MonitoringService {
           await MonitoringService.notifyBackupResults(api, server.id, server.name);
           backupResultsAvailable = true;
         } catch (e) {
-          await prefs.setString('$_monitorLastErrorPrefix${server.id}', 'دریافت نتیجه بکاپ: $e');
+          await prefs.setString('$_monitorLastErrorPrefix${server.id}', 'دریافت نتیجه بکاپ ناموفق بود (${e.runtimeType}).');
           // Keep alerts as a fallback for older agents.
         }
 
@@ -236,12 +236,12 @@ class MonitoringService {
         } catch (e) {
           final key = '$_monitorLastErrorPrefix${server.id}';
           final previous = prefs.getString(key);
-          await prefs.setString(key, '${previous == null ? '' : '$previous • '}دریافت هشدارها: $e');
+          await prefs.setString(key, '${previous == null ? '' : '$previous • '}دریافت هشدارها ناموفق بود (${e.runtimeType}).');
         }
       }
       return true;
     } catch (e) {
-      await prefs.setString(_monitorRunErrorKey, e.toString());
+      await prefs.setString(_monitorRunErrorKey, 'اجرای پایش ناموفق بود (${e.runtimeType}).');
       return false;
     }
   }
