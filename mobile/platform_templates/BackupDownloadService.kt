@@ -27,14 +27,16 @@ class BackupDownloadService : Service() {
         val originalName=safeName(intent.getStringExtra("fileName")?:"backup.bak");val agent=safeName(intent.getStringExtra("agentName")?:"Agent");val fileName=safeName(agent+"__"+originalName);val db=safeName(intent.getStringExtra("databaseName")?:"Database");val expected=intent.getLongExtra("expectedSize",0)
         val partial=File(filesDir,"downloads").apply{mkdirs()}.resolve("$id.part")
         prefs.edit().putString("backup_id",id).putString("file_name",fileName).putString("database_name",db).remove("saved_uri").apply()
+        var connection: HttpURLConnection? = null
+        fun connect(offset: Long) = open(base, id, key, offset).also { connection = it }
         try{
-            var existing=if(partial.isFile)partial.length()else 0L;var c=open(base,id,key,existing);var code=c.responseCode
-            if(code==416){val remote=parse416(c.getHeaderField("Content-Range"));c.disconnect();if(remote>0&&existing==remote&&(expected<=0||remote==expected)){finishFile(partial,fileName,db,remote);return};partial.delete();existing=0;c=open(base,id,key,0);code=c.responseCode}
+            var existing=if(partial.isFile)partial.length()else 0L;var c=connect(existing);var code=c.responseCode
+            if(code==416){val remote=parse416(c.getHeaderField("Content-Range"));c.disconnect();if(remote>0&&existing==remote&&(expected<=0||remote==expected)){finishFile(partial,fileName,db,remote);return};partial.delete();existing=0;c=connect(0);code=c.responseCode}
             if(code!=200&&code!=206)throw IllegalStateException("HTTP $code")
             var range=c.getHeaderField("Content-Range");var etag=c.getHeaderField("ETag");var modified=c.getHeaderField("Last-Modified")
             val changed=existing>0&&((prefs.getString("etag",null)!=null&&etag!=null&&prefs.getString("etag",null)!=etag)||(prefs.getString("last_modified",null)!=null&&modified!=null&&prefs.getString("last_modified",null)!=modified))
             val valid=code==206&&range?.startsWith("bytes $existing-")==true&&!changed
-            if(existing>0&&!valid){c.disconnect();partial.delete();existing=0;c=open(base,id,key,0);code=c.responseCode;if(code!=200)throw IllegalStateException("HTTP $code while restarting download");range=c.getHeaderField("Content-Range");etag=c.getHeaderField("ETag");modified=c.getHeaderField("Last-Modified")}
+            if(existing>0&&!valid){c.disconnect();partial.delete();existing=0;c=connect(0);code=c.responseCode;if(code!=200)throw IllegalStateException("HTTP $code while restarting download");range=c.getHeaderField("Content-Range");etag=c.getHeaderField("ETag");modified=c.getHeaderField("Last-Modified")}
             prefs.edit().putString("etag",etag).putString("last_modified",modified).apply()
             val total=if(code==206)parseTotal(range)else c.contentLengthLong.coerceAtLeast(0)
             if(expected>0&&total>0&&expected!=total){c.disconnect();partial.delete();throw IllegalStateException("فایل روی Agent نسبت به نسخه انتخاب‌شده تغییر کرده است.")}
@@ -42,9 +44,9 @@ class BackupDownloadService : Service() {
             RandomAccessFile(partial,"rw").use{out->if(existing==0L)out.setLength(0)else out.seek(existing);c.inputStream.use{input->val buf=ByteArray(1024*1024);var received=existing;var last=0L
                 while(true){if(cancelled)throw InterruptedException();val n=input.read(buf);if(n<0)break;out.write(buf,0,n);received+=n;val now=System.currentTimeMillis();if(now-last>=500){update("downloading",received,total);last=now}}
                 if(total>0&&received!=total)throw IllegalStateException("دانلود ناقص ماند؛ ادامه آن در اجرای بعدی انجام می‌شود.");if(expected>0&&received!=expected)throw IllegalStateException("حجم فایل دانلودشده با بکاپ انتخاب‌شده یکسان نیست.");finishFile(partial,fileName,db,received)}}
-            c.disconnect()
         }catch(_:InterruptedException){update("cancelled",partial.length(),max(expected,0),"دانلود روی گوشی لغو شد.");notifyFinal("دانلود روی گوشی لغو شد")}
         catch(e:Exception){fail(e.message?:"دانلود بکاپ ناموفق بود.",partial.length(),expected)}
+        finally { connection?.disconnect() }
     }
     private fun finishFile(partial:File,fileName:String,db:String,total:Long){
         update("saving",total,total);val treeText=getSharedPreferences("odinvault_files",MODE_PRIVATE).getString("backup_tree",null)?:throw IllegalStateException("پوشه مقصد OdinVault در دسترس نیست.");val tree=Uri.parse(treeText)

@@ -23,14 +23,29 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "startBackupDownload" -> {
                     val p = getSharedPreferences("odinvault_download", MODE_PRIVATE)
-                    p.edit().putString("state", "starting").putLong("received", 0).putLong("total", call.argument<Number>("expectedSize")?.toLong() ?: 0L).remove("error").apply()
+                    val backupId = call.argument<String>("backupId")
+                    if (backupId == null || !Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}").matches(backupId)) {
+                        result.error("invalid_backup", "شناسه بکاپ معتبر نیست.", null)
+                        return@setMethodCallHandler
+                    }
+                    p.edit().putString("backup_id", backupId)
+                        .remove("saved_uri")
+                        .putLong("updated_at", System.currentTimeMillis())
+                        .putString("state", "starting").putLong("received", 0).putLong("total", call.argument<Number>("expectedSize")?.toLong() ?: 0L).remove("error").apply()
                     val intent = Intent(this, BackupDownloadService::class.java).setAction(BackupDownloadService.ACTION_START).apply {
                         putExtra("baseUrl", call.argument<String>("baseUrl")); putExtra("apiKey", call.argument<String>("apiKey") ?: "")
-                        putExtra("backupId", call.argument<String>("backupId")); putExtra("fileName", call.argument<String>("fileName"))
+                        putExtra("backupId", backupId); putExtra("fileName", call.argument<String>("fileName"))
                         putExtra("databaseName", call.argument<String>("databaseName")); putExtra("agentName", call.argument<String>("agentName") ?: "Agent"); putExtra("expectedSize", call.argument<Number>("expectedSize")?.toLong() ?: 0L)
                     }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
-                    result.success(null)
+                    try {
+                        val component = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+                        checkNotNull(component)
+                        result.success(null)
+                    } catch (_: RuntimeException) {
+                        val message = "دانلود شروع نشد. برنامه را باز نگه دارید و دوباره تلاش کنید."
+                        p.edit().putString("state", "failed").putString("error", message).apply()
+                        result.error("download_start_failed", message, null)
+                    }
                 }
                 "backupDownloadStatus" -> {
                     val p = getSharedPreferences("odinvault_download", MODE_PRIVATE)
