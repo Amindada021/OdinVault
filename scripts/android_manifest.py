@@ -30,6 +30,7 @@ def process(path, configure=False):
                 {attr("name"): "android.permission.POST_NOTIFICATIONS"},
             )
         application.set(attr("label"), "OdinVault")
+        application.set(attr("allowBackup"), "false")
         if not any(x.get(attr("name")) == ".BackupDownloadService" for x in application.findall("service")):
             ET.SubElement(application, "service", {attr("name"): ".BackupDownloadService", attr("exported"): "false", attr("foregroundServiceType"): "dataSync"})
         for permission in ("android.permission.USE_BIOMETRIC", "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC"):
@@ -42,9 +43,16 @@ def process(path, configure=False):
         raise ValueError("Release APK lacks INTERNET permission")
     if not notifications:
         raise ValueError("Release APK lacks POST_NOTIFICATIONS permission")
-    service_names = {x.get(attr("name")) for x in application.findall("service")}
-    if not ({".BackupDownloadService", "com.odinvault.odinvault_mobile.BackupDownloadService"} & service_names):
-        raise ValueError("Release APK lacks BackupDownloadService")
+    granted = {p.get(attr("name")) for p in permissions}
+    for permission in ("USE_BIOMETRIC", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC"):
+        if "android.permission." + permission not in granted:
+            raise ValueError(f"Missing {permission}")
+    services = [s for s in application.findall("service")
+                if s.get(attr("name"), "") in (".BackupDownloadService", "com.odinvault.odinvault_mobile.BackupDownloadService")]
+    if len(services) != 1 or services[0].get(attr("exported")) != "false" or services[0].get(attr("foregroundServiceType")) not in ("dataSync", "1", "0x00000001", "0x1"):
+        raise ValueError("Expected private dataSync BackupDownloadService")
+    if application.get(attr("allowBackup")) != "false":
+        raise ValueError("Expected private app data excluded from Android backup")
     if application.get(attr("usesCleartextTraffic")) != "true":
         raise ValueError("Release APK does not allow HTTP agents")
     if application.get(attr("networkSecurityConfig")):
