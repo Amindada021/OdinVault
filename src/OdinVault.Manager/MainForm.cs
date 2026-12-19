@@ -12,6 +12,7 @@ internal sealed class MainForm : Form
     private readonly HashSet<string> _knownUnreadAlertKeys = new(StringComparer.Ordinal);
     private bool _alertSnapshotInitialized;
     private bool _refreshAllInProgress;
+    private bool _wizardOpen;
     private bool _allowExit;
     private readonly Label _agentStatus = new();
     private readonly Label _lastRefresh = new();
@@ -121,11 +122,23 @@ internal sealed class MainForm : Form
         ApplyTheme();
 
         _statusTimer.Tick += async (_, _) => await RefreshAllAsync(showErrors: false);
-        _statusTimer.Start();
 
         Shown += async (_, _) =>
         {
-            await RefreshAllAsync();
+            bool needsSetup;
+            try
+            {
+                using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                needsSetup = (await _api.GetDatabasesAsync(startup.Token)).Count == 0;
+            }
+            catch { needsSetup = true; }
+            if (IsDisposed) return;
+            if (needsSetup && !_settings.StartMinimizedToTray)
+                await ShowSetupAsync();
+            else
+                await RefreshAllAsync(showErrors: false);
+            if (IsDisposed) return;
+            _statusTimer.Start();
 
             if (_settings.CheckForUpdatesOnStart)
                 await CheckForUpdatesAsync(silent: true);
@@ -155,6 +168,32 @@ internal sealed class MainForm : Form
             _updates.Dispose();
         };
     }
+
+    private async Task ShowSetupAsync()
+    {
+        if (_wizardOpen || IsDisposed) return;
+        _wizardOpen = true;
+        var restart = _statusTimer.Enabled;
+        _statusTimer.Stop();
+        try
+        {
+            using var wizard = new SetupWizard(_api, IsOdinDarkTheme);
+            wizard.ShowDialog(this);
+            if (IsDisposed) return;
+            if (wizard.OpenHistory) ShowPage("backups");
+            else if (_currentPageKey == "settings") LoadSettingsIntoControls();
+            await RefreshAllAsync(showErrors: false);
+        }
+        finally
+        {
+            _wizardOpen = false;
+            if (restart && !IsDisposed) _statusTimer.Start();
+        }
+    }
+
+    internal static void StyleDark(Control control) =>
+        ApplyThemeRecursive(control, true, Color.FromArgb(15, 23, 42), Color.FromArgb(30, 41, 59),
+            Color.FromArgb(241, 245, 249), Color.FromArgb(190, 202, 220), Color.FromArgb(71, 85, 105));
 
     private void BuildUi()
     {
@@ -2581,14 +2620,9 @@ internal sealed class MainForm : Form
         openMobile.Click += (_, _) => ShowPage("mobile");
         panel.Controls.Add(openMobile, 0, 3);
 
-        panel.Controls.Add(new Label
-        {
-            Text = "تنظیم Host، Port، API Key و تست اتصال از تب «اتصال موبایل» انجام می‌شود.",
-            AutoSize = true,
-            MaximumSize = new Size(430, 0),
-            ForeColor = Color.FromArgb(105, 115, 130),
-            Margin = new Padding(6)
-        }, 0, 4);
+        var setup = CreateToolbarButton("اجرای راهنمای راه‌اندازی");
+        setup.Click += async (_, _) => await ShowSetupAsync();
+        panel.Controls.Add(setup, 0, 4);
 
         return panel;
     }
@@ -4133,7 +4167,7 @@ internal sealed class MainForm : Form
     {
         OdinDialog.Show(
             this,
-            ex.Message,
+            SetupWizard.Guidance(ex),
             "خطای OdinVault",
             MessageBoxButtons.OK,
             MessageBoxIcon.Error);
