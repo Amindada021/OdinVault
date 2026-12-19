@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:math';
 import 'backup_download.dart';
 import 'phone_backups_page.dart';
@@ -49,6 +50,61 @@ class OdinVaultApp extends StatelessWidget {
       );
 }
 
+// Only opaque identifiers go into preferences. Connection data stays in secure storage.
+mixin _QuickAccess<T extends StatefulWidget> on State<T> {
+  final _stars = <String>{};
+  String? _lastServer;
+  String get _group;
+  SharedPreferences? _prefs;
+
+  Future<void> _readStars() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      setState(() {
+        _prefs = prefs;
+        _stars.addAll(prefs.getStringList(_group) ?? const []);
+        _lastServer = prefs.getString('lastAgent');
+      });
+    } catch (_) {
+      // A preference failure must not block opening secure connections.
+    }
+  }
+
+  Future<void> _remember(String id) async {
+    if (_prefs == null) return;
+    setState(() => _lastServer = id);
+    try {
+      await _prefs!.setString('lastAgent', id);
+    } catch (_) {}
+  }
+
+  Widget _star(String id) => IconButton(
+    tooltip: _stars.contains(id) ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها',
+    icon: Icon(_stars.contains(id) ? Icons.star : Icons.star_border,
+        color: _stars.contains(id) ? Colors.amber.shade700 : null),
+    onPressed: _prefs == null ? null : () async {
+      setState(() {
+        if (!_stars.remove(id)) _stars.add(id);
+      });
+      try {
+        if (await _prefs!.setStringList(_group, _stars.toList())) return;
+      } catch (_) {}
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ذخیره علاقه‌مندی‌ها ناموفق بود.')));
+    },
+  );
+
+  List<E> _rank<E>(List<E> items, String Function(E) id, {bool recent = false}) {
+    final groups = List.generate(3, (_) => <E>[]);
+    for (final item in items) {
+      final key = id(item);
+      groups[recent && key == _lastServer ? 0 : _stars.contains(key) ? 1 : 2].add(item);
+    }
+    return groups.expand((group) => group).toList();
+  }
+}
+
 class ServersPage extends StatefulWidget {
   const ServersPage({super.key});
 
@@ -56,7 +112,9 @@ class ServersPage extends StatefulWidget {
   State<ServersPage> createState() => _ServersPageState();
 }
 
-class _ServersPageState extends State<ServersPage> {
+class _ServersPageState extends State<ServersPage> with _QuickAccess<ServersPage> {
+  @override
+  String get _group => 'starredAgents';
   final _store = OdinVaultServerStore();
   List<OdinVaultServer> _servers = [];
   final Map<String, bool?> _health = {};
@@ -68,6 +126,7 @@ class _ServersPageState extends State<ServersPage> {
   @override
   void initState() {
     super.initState();
+    unawaited(_readStars());
     MonitoringService.navigationTarget.addListener(_handleNotificationTarget);
     _reload();
     _loadMonitoringState();
@@ -310,13 +369,13 @@ class _ServersPageState extends State<ServersPage> {
   }
 
   Future<void> _checkAll() async {
-    if (_checking || _servers.isEmpty) return;
+    if (!mounted || _checking || _servers.isEmpty) return;
     setState(() => _checking = true);
 
     final results = await Future.wait(
       _servers.map((server) async {
         try {
-          final ok = await OdinVaultApiClient(server).reachable();
+          final ok = await OdinVaultApiClient(server, requestTimeout: const Duration(seconds: 8)).reachable();
           return MapEntry(server.id, ok);
         } catch (_) {
           return MapEntry(server.id, false);
@@ -328,7 +387,7 @@ class _ServersPageState extends State<ServersPage> {
     setState(() {
       _health
         ..clear()
-        ..addEntries(results);
+        ..addEntries(results.where((entry) => _servers.any((s) => s.id == entry.key)));
       _checking = false;
     });
   }
@@ -389,7 +448,9 @@ class _ServersPageState extends State<ServersPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final ranked = _rank(_servers, (x) => x.id, recent: true);
+    return Scaffold(
         appBar: AppBar(
           title: const Text('OdinVault'),
           actions: [
@@ -532,20 +593,25 @@ class _ServersPageState extends State<ServersPage> {
                               );
                             }
 
-                            final server = _servers[i - 1];
+                            final server = ranked[i - 1];
                             final health = _health[server.id];
                             return Card(
                               clipBehavior: Clip.antiAlias,
                               child: InkWell(
-                                onTap: () => Navigator.push(
+                                onTap: () {
+                                  unawaited(_remember(server.id));
+                                  Navigator.push(
                                   context,
                                   MaterialPageRoute(builder: (_) => AgentPage(server: server)),
-                                ).then((_) => _checkAll()),
+                                ).then((_) { if (mounted) _checkAll(); });
+                                },
                                 child: Padding(
                                   padding: const EdgeInsets.all(14),
                                   child: Row(
                                     children: [
+                                      _star(server.id),
                                       CircleAvatar(
+                                        radius: 15,
                                         child: Icon(
                                           health == true
                                               ? Icons.dns
@@ -559,17 +625,11 @@ class _ServersPageState extends State<ServersPage> {
                                         child: Column(
                                           crossAxisAlignment: CrossAxisAlignment.start,
                                           children: [
-                                            Row(
-                                              children: [
-                                                Expanded(
-                                                  child: Text(
-                                                    server.name,
+                                            Text(
+                                                    server.id == _lastServer ? '${server.name} • اخیر' : server.name,
                                                     style: Theme.of(context).textTheme.titleMedium,
-                                                  ),
-                                                ),
-                                                _ConnectionBadge(health: health),
-                                              ],
                                             ),
+                                            _ConnectionBadge(health: health),
                                             const SizedBox(height: 4),
                                             Directionality(
                                               textDirection: TextDirection.ltr,
@@ -614,6 +674,7 @@ class _ServersPageState extends State<ServersPage> {
                         ),
                       ),
       );
+  }
 }
 
 class NotificationHistoryPage extends StatefulWidget {
@@ -889,7 +950,9 @@ class AgentPage extends StatefulWidget {
   State<AgentPage> createState() => _AgentPageState();
 }
 
-class _AgentPageState extends State<AgentPage> {
+class _AgentPageState extends State<AgentPage> with _QuickAccess<AgentPage> {
+  @override
+  String get _group => 'starredDatabases.${widget.server.id}';
   late final OdinVaultApiClient api = OdinVaultApiClient(widget.server);
 
   List<OdinVaultDatabase>? databases;
@@ -916,6 +979,7 @@ class _AgentPageState extends State<AgentPage> {
   @override
   void initState() {
     super.initState();
+    unawaited(_readStars());
     load();
   }
 
@@ -1474,8 +1538,9 @@ class _AgentPageState extends State<AgentPage> {
                 subtitle: 'اولین دیتابیس SQL Server را اضافه کنید.',
               )
             else
-              ...dbs.map(
+              ..._rank(dbs, (db) => db.id).map(
                 (db) => _DatabaseStatusCard(
+                  favorite: _star(db.id),
                   database: db,
                   overview: databaseOverviews[db.id],
                   selected: selectedDatabaseIds.contains(db.id),
@@ -3832,7 +3897,9 @@ class _BackupTileState extends State<BackupTile> {
 }
 
 class _DatabaseStatusCard extends StatelessWidget {
+  final Widget favorite;
   const _DatabaseStatusCard({
+    required this.favorite,
     required this.database,
     required this.overview,
     required this.selected,
@@ -3909,6 +3976,7 @@ class _DatabaseStatusCard extends StatelessWidget {
                   ],
                 ),
               ),
+              favorite,
               IconButton(
                 tooltip: 'ویرایش',
                 onPressed: onEdit,
