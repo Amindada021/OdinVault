@@ -27,6 +27,7 @@ internal sealed class SetupWizard : Form
     private readonly TextBox key = new() { RightToLeft = RightToLeft.No, ReadOnly = true, UseSystemPasswordChar = true };
     private IReadOnlyList<DatabaseResponse> databases = [];
     private DatabaseResponse? selected;
+    internal static string LocalFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OdinVault", "storage");
     private bool remote;
     private string? testedUrl;
     private string mobileSummary = "اتصال گوشی تنظیم نشد.";
@@ -358,7 +359,7 @@ internal sealed class SetupWizard : Form
                 var machine = host.Text.Trim().Split('\\', ',')[0];
                 remote = !new[] { "localhost", Environment.MachineName, "(local)", System.Net.Dns.GetHostName() }
                     .Contains(machine, StringComparer.OrdinalIgnoreCase);
-                folder.Text = remote ? "" : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OdinVault", "storage");
+                folder.Text = remote ? "" : LocalFolder;
                 Render(2);
                 break;
             case 2:

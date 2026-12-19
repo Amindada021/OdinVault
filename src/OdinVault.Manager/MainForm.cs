@@ -19,14 +19,13 @@ internal sealed class MainForm : Form
     private readonly Label _sidebarAgentStatus = new();
     private readonly DataGridView _grid = new();
     private readonly Button _refreshButton = new();
-    private readonly Button _addButton = new();
+    private readonly Button _moreButton = new();
+    private readonly TextBox _findDatabase = new() { Width = 235, PlaceholderText = "جست‌وجوی نام، سرور یا دیتابیس", AccessibleName = "جست‌وجوی دیتابیس" };
     private readonly Button _discoverButton = new();
     private readonly Button _editButton = new();
-    private readonly Button _deleteButton = new();
     private readonly Button _testButton = new();
     private readonly Button _backupButton = new();
     private readonly Button _detailsButton = new();
-    private readonly Button _mobileConnectionButton = new();
     private readonly Button _updateButton = new();
     private readonly Panel _contentHost = new();
     private readonly Label _pageTitle = new();
@@ -134,7 +133,7 @@ internal sealed class MainForm : Form
         ConfigureTray();
         ApplyTheme();
 
-        _statusTimer.Tick += async (_, _) => await RefreshAllAsync(showErrors: false);
+        _statusTimer.Tick += async (_, _) => { if (_refreshButton.Enabled && Enabled) await RefreshAllAsync(showErrors: false); };
 
         Shown += async (_, _) =>
         {
@@ -2763,15 +2762,8 @@ internal sealed class MainForm : Form
             Margin = new Padding(6, 10, 6, 10)
         }, 0, 1);
 
-        var check = new Button
-        {
-            Text = "بررسی بروزرسانی",
-            AutoSize = true,
-            Height = 36,
-            Margin = new Padding(6)
-        };
-        check.Click += async (_, _) => await CheckForUpdatesAsync(silent: false);
-        panel.Controls.Add(check, 0, 2);
+        ConfigureButton(_updateButton, "بررسی بروزرسانی", async (_, _) => await CheckForUpdatesAsync(silent: false));
+        panel.Controls.Add(_updateButton, 0, 2);
 
         panel.Controls.Add(new Label
         {
@@ -3229,7 +3221,7 @@ internal sealed class MainForm : Form
             Padding = Padding.Empty,
             BackColor = Color.FromArgb(245, 247, 250)
         };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 138));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 160));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var actionsCard = new Panel
@@ -3251,38 +3243,27 @@ internal sealed class MainForm : Form
             BackColor = Color.White
         };
 
-        ConfigureButton(_refreshButton, "بروزرسانی", async (_, _) => await RefreshAllAsync());
-        ConfigureButton(_addButton, "افزودن دستی", async (_, _) => await AddDatabaseAsync());
-        ConfigureButton(_discoverButton, "شناسایی دیتابیس‌ها", async (_, _) => await DiscoverDatabasesAsync());
-        ConfigureButton(_editButton, "ویرایش", async (_, _) => await EditSelectedAsync());
-        ConfigureButton(_deleteButton, "حذف", async (_, _) => await DeleteSelectedAsync());
-        ConfigureButton(_testButton, "تست اتصال", async (_, _) => await TestSelectedAsync());
-        ConfigureButton(_backupButton, "بکاپ انتخاب‌شده‌ها", async (_, _) => await BackupSelectedAsync());
+        ConfigureButton(_refreshButton, "تازه‌سازی", async (_, _) => await RefreshAllAsync());
+        ConfigureButton(_discoverButton, "اتصال به سرور", async (_, _) => await DiscoverDatabasesAsync());
+        ConfigureButton(_editButton, "ویرایش و زمان‌بندی", async (_, _) => await EditSelectedAsync());
+        ConfigureButton(_testButton, "بررسی اتصال", async (_, _) => await TestSelectedAsync());
+        ConfigureButton(_backupButton, "بکاپ موارد تیک‌خورده", async (_, _) => await BackupSelectedAsync());
+        _backupButton.Tag = "primary";
         ConfigureButton(_detailsButton, "جزئیات", async (_, _) => await ShowSelectedDatabaseDetailsAsync());
-        ConfigureButton(_mobileConnectionButton, "اتصال موبایل", (_, _) => ShowMobileConnection());
-        ConfigureButton(_updateButton, "بررسی بروزرسانی", async (_, _) => await CheckForUpdatesAsync(silent: false));
-
-        var storageButton = new Button();
-        ConfigureButton(storageButton, "پشتیبان و محل دریافت", (_, _) =>
+        var menu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
+        menu.Items.Add("افزودن دستی دیتابیس", null, async (_, _) => await AddDatabaseAsync());
+        menu.Items.Add("تنظیم نسخه دوم بکاپ", null, (_, _) =>
         {
             using var dialog = new ReplicaSetupForm(_api);
             dialog.ShowDialog(this);
         });
-
-        actions.Controls.Add(storageButton);
-        actions.Controls.AddRange(
-        [
-            _backupButton,
-            _detailsButton,
-            _testButton,
-            _deleteButton,
-            _editButton,
-            _discoverButton,
-            _addButton,
-            _refreshButton,
-            _mobileConnectionButton,
-            _updateButton
-        ]);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("حذف اتصال ردیف جاری…", null, async (_, _) => await DeleteSelectedAsync());
+        _moreButton.Disposed += (_, _) => menu.Dispose();
+        ConfigureButton(_moreButton, "بیشتر ▾", (_, _) => menu.Show(_moreButton, 0, _moreButton.Height));
+        _findDatabase.TextChanged += (_, _) => FilterDatabases();
+        actions.Controls.AddRange([_backupButton, _discoverButton, _editButton, _testButton,
+            _detailsButton, _moreButton, _refreshButton, _findDatabase]);
         actionsCard.Controls.Add(actions);
         root.Controls.Add(actionsCard, 0, 0);
 
@@ -3297,6 +3278,18 @@ internal sealed class MainForm : Form
         root.Controls.Add(gridCard, 0, 1);
 
         return root;
+    }
+
+    private void FilterDatabases()
+    {
+        var query = _findDatabase.Text.Trim();
+        foreach (DataGridViewRow row in _grid.Rows)
+        {
+            var match = query.Length == 0 || new[] { "Name", "Server", "Database" }.Any(column =>
+                Convert.ToString(row.Cells[column].Value)?.Contains(query, StringComparison.OrdinalIgnoreCase) == true);
+            if (!match) row.Selected = false;
+            row.Visible = match;
+        }
     }
 
     private void ConfigureDatabaseGrid()
@@ -3504,13 +3497,16 @@ internal sealed class MainForm : Form
                 : new Dictionary<Guid, DatabaseOverviewResponse>();
             var favorites = DatabaseFavorites.Load();
             var focused = _grid.CurrentRow?.Tag as Guid?;
+            var marked = _grid.Rows.Cast<DataGridViewRow>()
+                .Where(row => row.Tag is Guid && row.Cells["Selected"].Value is true)
+                .Select(row => (Guid)row.Tag!).ToHashSet();
             _grid.Rows.Clear();
 
             foreach (var db in databases.OrderByDescending(x => favorites.Contains(x.Id)))
             {
                 overviews.TryGetValue(db.Id, out var overview);
                 var rowIndex = _grid.Rows.Add(
-                    false,
+                    marked.Contains(db.Id),
                     favorites.Contains(db.Id) ? "★" : "☆",
                     db.Name,
                     db.Port is > 0 ? $"{db.Host}:{db.Port}" : db.Host,
@@ -3534,6 +3530,7 @@ internal sealed class MainForm : Form
                 }
             }
 
+            FilterDatabases();
             if (IsOdinDarkTheme) { StyleDark(_attentionList); StyleDark(_activityList); }
             _lastRefresh.Text = statsTask.IsCompletedSuccessfully && alertsTask.IsCompletedSuccessfully && overviewsTask.IsCompletedSuccessfully
                 ? $"آخرین بروزرسانی • {DateTime.Now:HH:mm:ss}"
@@ -4050,9 +4047,9 @@ internal sealed class MainForm : Form
             this,
             $"«{name}» از OdinVault حذف شود؟{Environment.NewLine}{Environment.NewLine}" +
             "تنظیمات و تاریخچه OdinVault حذف می‌شود، اما فایل‌های بکاپ موجود روی دیسک نگه داشته می‌شوند.",
-            "حذف دیتابیس",
+            "حذف اتصال دیتابیس",
             MessageBoxButtons.YesNo,
-            MessageBoxIcon.Warning);
+            MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1);
 
         if (answer != DialogResult.Yes)
             return;
@@ -4177,7 +4174,7 @@ internal sealed class MainForm : Form
 
         var selected = _grid.Rows
             .Cast<DataGridViewRow>()
-            .Where(r => r.Tag is Guid)
+            .Where(r => r.Visible && r.Tag is Guid)
             .Where(r => Convert.ToBoolean(r.Cells["Selected"].Value ?? false))
             .Select(r => new
             {
@@ -4199,7 +4196,8 @@ internal sealed class MainForm : Form
 
         var answer = OdinDialog.Show(
             this,
-            $"برای {selected.Count} دیتابیس انتخاب‌شده همین حالا بکاپ گرفته شود؟",
+            $"برای {selected.Count} دیتابیس تیک‌خورده در فهرست فعلی بکاپ گرفته شود؟\r\n" +
+            string.Join("، ", selected.Take(5).Select(x => x.Name)) + (selected.Count > 5 ? " …" : ""),
             "OdinVault",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Question);
@@ -4220,6 +4218,8 @@ internal sealed class MainForm : Form
                     _backupButton.Text = $"در حال بکاپ {succeeded + errors.Count + 1} از {selected.Count}";
                     await _api.RunBackupAsync(db.Id, progress: new Progress<string>(text => { if (!IsDisposed) _agentStatus.Text = $"{db.Name}: {text}"; }));
                     succeeded++;
+                    foreach (DataGridViewRow row in _grid.Rows)
+                        if (Equals(row.Tag, db.Id)) row.Cells["Selected"].Value = false;
                 }
                 catch (Exception ex)
                 {
@@ -4244,7 +4244,7 @@ internal sealed class MainForm : Form
         }
         finally
         {
-            _backupButton.Text = "بکاپ انتخاب‌شده‌ها";
+            _backupButton.Text = "بکاپ موارد تیک‌خورده";
             SetBusy(false);
         }
     }
@@ -4268,15 +4268,12 @@ internal sealed class MainForm : Form
         Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
         if (!busy)
             Cursor.Current = Cursors.Default;
-        _refreshButton.Enabled = !busy;
-        _addButton.Enabled = !busy;
+        _moreButton.Enabled = _refreshButton.Enabled = !busy;
         _discoverButton.Enabled = !busy;
         _editButton.Enabled = !busy;
-        _deleteButton.Enabled = !busy;
         _testButton.Enabled = !busy;
         _backupButton.Enabled = !busy;
         _detailsButton.Enabled = !busy;
-        _mobileConnectionButton.Enabled = !busy;
         _updateButton.Enabled = !busy;
     }
 
@@ -4295,7 +4292,7 @@ internal sealed class EditDatabaseForm : Form
 {
     private readonly TextBox _name = new();
     private readonly TextBox _host = new();
-    private readonly NumericUpDown _port = new() { Minimum = 1, Maximum = 65535 };
+    private readonly NumericUpDown _port = new() { Minimum = 0, Maximum = 65535 };
     private readonly TextBox _database = new();
     private readonly TextBox _username = new();
     private readonly TextBox _password = new() { UseSystemPasswordChar = true };
@@ -4303,7 +4300,7 @@ internal sealed class EditDatabaseForm : Form
     private readonly TextBox _backupDirectory = new();
     private readonly NumericUpDown _maxBackups = new() { Minimum = 1, Maximum = 1000 };
     private readonly ScheduleEditor _schedule = new();
-    private readonly CheckBox _trustCertificate = new() { Text = "Trust Server Certificate", AutoSize = true };
+    private readonly CheckBox _trustCertificate = new() { Text = "اعتماد به گواهی بدون اعتبارسنجی", AutoSize = true };
     private readonly CheckBox _verify = new() { Text = "Verify بعد از بکاپ", AutoSize = true };
     private readonly CheckBox _enabled = new() { Text = "فعال", AutoSize = true };
 
@@ -4324,7 +4321,7 @@ internal sealed class EditDatabaseForm : Form
 
         _name.Text = database.Name;
         _host.Text = database.Host;
-        _port.Value = Math.Clamp(database.Port ?? 1433, 1, 65535);
+        _port.Value = Math.Clamp(database.Port ?? 0, 0, 65535);
         _database.Text = database.DatabaseName;
         _username.Text = database.Username;
         _trustCertificate.Checked = database.TrustServerCertificate;
@@ -4339,7 +4336,7 @@ internal sealed class EditDatabaseForm : Form
         }
         else
         {
-            _backupDirectory.Text = @"D:\Backups\OdinVault";
+            _backupDirectory.Text = SetupWizard.LocalFolder;
             _maxBackups.Value = 7;
             _verify.Checked = true;
         }
@@ -4363,10 +4360,10 @@ internal sealed class EditDatabaseForm : Form
 
         AddField(panel, 0, "نام نمایشی", _name);
         AddField(panel, 1, "SQL Server", _host);
-        AddField(panel, 2, "Port", _port);
+        AddField(panel, 2, "پورت (۰ خودکار)", _port);
         AddField(panel, 3, "نام دیتابیس", _database);
-        AddField(panel, 4, "Username", _username);
-        AddField(panel, 5, hasPassword ? "Password (خالی = بدون تغییر)" : "Password", _password);
+        AddField(panel, 4, "کاربر SQL (اختیاری)", _username);
+        AddField(panel, 5, hasPassword ? "رمز (خالی بماند تا تغییر نکند)" : "رمز SQL", _password);
         AddField(panel, 6, "پوشه اصلی بکاپ‌ها", _backupDirectory);
         AddField(panel, 7, "تعداد نگهداری", _maxBackups);
         AddField(panel, 8, "زمان‌بندی", _schedule, 175);
@@ -4430,7 +4427,7 @@ internal sealed class EditDatabaseForm : Form
         DatabaseRequest = new UpdateDatabaseRequest(
             _name.Text.Trim(),
             _host.Text.Trim(),
-            (int)_port.Value,
+            _port.Value == 0 ? null : (int)_port.Value,
             _database.Text.Trim(),
             NullIfWhiteSpace(_username.Text),
             string.IsNullOrWhiteSpace(_password.Text) ? null : _password.Text,
@@ -4480,14 +4477,14 @@ internal sealed class AddDatabaseForm : Form
 {
     private readonly TextBox _name = new();
     private readonly TextBox _host = new() { Text = "localhost" };
-    private readonly NumericUpDown _port = new() { Minimum = 1, Maximum = 65535, Value = 1433 };
+    private readonly NumericUpDown _port = new() { Minimum = 0, Maximum = 65535, Value = 1433 };
     private readonly TextBox _database = new();
     private readonly TextBox _username = new();
     private readonly TextBox _password = new() { UseSystemPasswordChar = true };
-    private readonly TextBox _backupDirectory = new() { Text = @"D:\Backups\OdinVault" };
+    private readonly TextBox _backupDirectory = new() { Text = SetupWizard.LocalFolder };
     private readonly NumericUpDown _maxBackups = new() { Minimum = 1, Maximum = 1000, Value = 7 };
     private readonly ScheduleEditor _schedule = new();
-    private readonly CheckBox _trustCertificate = new() { Text = "Trust Server Certificate", Checked = true, AutoSize = true };
+    private readonly CheckBox _trustCertificate = new() { Text = "اعتماد به گواهی بدون اعتبارسنجی", Checked = false, AutoSize = true };
     private readonly CheckBox _verify = new() { Text = "Verify بعد از بکاپ", Checked = true, AutoSize = true };
     private readonly CheckBox _enabled = new() { Text = "فعال", Checked = true, AutoSize = true };
 
@@ -4517,10 +4514,10 @@ internal sealed class AddDatabaseForm : Form
 
         AddField(panel, 0, "نام نمایشی", _name);
         AddField(panel, 1, "SQL Server", _host);
-        AddField(panel, 2, "Port", _port);
+        AddField(panel, 2, "پورت (۰ خودکار)", _port);
         AddField(panel, 3, "نام دیتابیس", _database);
-        AddField(panel, 4, "Username", _username);
-        AddField(panel, 5, "Password", _password);
+        AddField(panel, 4, "کاربر SQL (اختیاری)", _username);
+        AddField(panel, 5, "رمز SQL", _password);
         AddField(panel, 6, "پوشه اصلی بکاپ‌ها", _backupDirectory);
         AddField(panel, 7, "تعداد فایل محلی", _maxBackups);
         AddField(panel, 8, "زمان‌بندی", _schedule, 175);
@@ -4610,7 +4607,7 @@ internal sealed class AddDatabaseForm : Form
         Request = new CreateDatabaseRequest(
             _name.Text.Trim(),
             _host.Text.Trim(),
-            (int)_port.Value,
+            _port.Value == 0 ? null : (int)_port.Value,
             _database.Text.Trim(),
             NullIfWhiteSpace(_username.Text),
             NullIfWhiteSpace(_password.Text),

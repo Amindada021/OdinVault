@@ -52,6 +52,7 @@ internal sealed class ScheduleEditor : UserControl
     {
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        AutoScroll = true;
         RightToLeft = RightToLeft.Yes;
 
         _mode.Items.AddRange([
@@ -101,7 +102,7 @@ internal sealed class ScheduleEditor : UserControl
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = false,
             FlowDirection = FlowDirection.TopDown,
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
             Margin = Padding.Empty,
             Padding = Padding.Empty
         };

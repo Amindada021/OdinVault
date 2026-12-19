@@ -4,14 +4,14 @@ internal sealed class DiscoverDatabasesForm : Form
 {
     private readonly AgentApiClient _api;
     private readonly TextBox _host = new() { Text = "localhost" };
-    private readonly NumericUpDown _port = new() { Minimum = 1, Maximum = 65535, Value = 1433 };
+    private readonly NumericUpDown _port = new() { Minimum = 0, Maximum = 65535, Value = 1433 };
     private readonly TextBox _username = new();
     private readonly TextBox _password = new() { UseSystemPasswordChar = true };
-    private readonly CheckBox _trustCertificate = new() { Text = "Trust Server Certificate", Checked = true, AutoSize = true };
-    private readonly TextBox _backupDirectory = new() { Text = @"D:\Backups\OdinVault" };
+    private readonly CheckBox _trustCertificate = new() { Text = "اعتماد به گواهی بدون اعتبارسنجی", Checked = false, AutoSize = true };
+    private readonly TextBox _backupDirectory = new() { Text = SetupWizard.LocalFolder };
     private readonly NumericUpDown _maxBackups = new() { Minimum = 1, Maximum = 1000, Value = 7 };
     private readonly ScheduleEditor _schedule = new();
-    private readonly CheckBox _verify = new() { Text = "Verify بعد از بکاپ", Checked = true, AutoSize = true };
+    private readonly CheckBox _verify = new() { Text = "بررسی سلامت بکاپ", Checked = true, AutoSize = true };
     private readonly DataGridView _grid = new();
     private readonly Button _discoverButton = new();
     private readonly Button _addSelectedButton = new();
@@ -31,8 +31,20 @@ internal sealed class DiscoverDatabasesForm : Form
         RightToLeftLayout = true;
 
         BuildUi();
+        _username.PlaceholderText = "خالی برای حساب سرویس ویندوز";
+        foreach (Control input in new Control[] { _host, _username, _password })
+            input.TextChanged += InvalidateDiscovery;
+        _port.ValueChanged += InvalidateDiscovery;
+        _trustCertificate.CheckedChanged += InvalidateDiscovery;
     
         UiLayout.Apply(this);
+    }
+
+    private void InvalidateDiscovery(object? sender, EventArgs e)
+    {
+        _items = [];
+        _grid.Rows.Clear();
+        _addSelectedButton.Enabled = false;
     }
 
     private void BuildUi()
@@ -44,7 +56,7 @@ internal sealed class DiscoverDatabasesForm : Form
             ColumnCount = 1,
             RowCount = 4
         };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 210));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 290));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
@@ -61,10 +73,13 @@ internal sealed class DiscoverDatabasesForm : Form
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
 
+        for (var i = 0; i < 3; i++)
+            fields.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        fields.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         AddField(fields, 0, 0, "SQL Server", _host);
-        AddField(fields, 0, 2, "Port", _port);
-        AddField(fields, 1, 0, "Username", _username);
-        AddField(fields, 1, 2, "Password", _password);
+        AddField(fields, 0, 2, "پورت (۰ خودکار)", _port);
+        AddField(fields, 1, 0, "کاربر SQL", _username);
+        AddField(fields, 1, 2, "رمز SQL", _password);
         AddField(fields, 2, 0, "مسیر بکاپ", _backupDirectory);
         AddField(fields, 2, 2, "تعداد نگهداری", _maxBackups);
         AddField(fields, 3, 0, "زمان‌بندی", _schedule);
@@ -88,6 +103,8 @@ internal sealed class DiscoverDatabasesForm : Form
         _discoverButton.AutoSize = true;
         _discoverButton.Click += async (_, _) => await DiscoverAsync();
         topActions.Controls.Add(_discoverButton);
+        topActions.Controls.Add(new Label { AutoSize = true, Padding = new Padding(6),
+            Text = "برای سرور دیگر، پوشه مشترک قابل دسترسی برای هر دو سرویس را وارد کنید." });
         root.Controls.Add(topActions, 0, 1);
 
         _grid.Dock = DockStyle.Fill;
@@ -195,7 +212,7 @@ internal sealed class DiscoverDatabasesForm : Form
         {
             _items = await _api.DiscoverDatabasesAsync(new DiscoverSqlServerRequest(
                 _host.Text.Trim(),
-                (int)_port.Value,
+                _port.Value == 0 ? null : (int)_port.Value,
                 NullIfWhiteSpace(_username.Text),
                 NullIfWhiteSpace(_password.Text),
                 _trustCertificate.Checked));
@@ -206,7 +223,7 @@ internal sealed class DiscoverDatabasesForm : Form
             {
                 var readyText = item.CanBackup ? "آماده" : item.IsSystem ? "سیستمی" : "خیر";
                 var index = _grid.Rows.Add(
-                    item.CanBackup && !item.IsRegistered,
+                    false,
                     item.Name,
                     item.State,
                     item.RecoveryModel,
@@ -232,7 +249,7 @@ internal sealed class DiscoverDatabasesForm : Form
         }
         catch (Exception ex)
         {
-            OdinDialog.Show(this, ex.Message, "خطای شناسایی SQL Server", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            OdinDialog.Show(this, SetupWizard.Guidance(ex), "خطای شناسایی SQL Server", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
@@ -264,6 +281,20 @@ internal sealed class DiscoverDatabasesForm : Form
             return;
         }
 
+        string? cron;
+        try { cron = _schedule.ScheduleCron; }
+        catch (InvalidOperationException ex)
+        {
+            OdinDialog.Warning(this, ex.Message);
+            return;
+        }
+
+        if (OdinDialog.Show(this,
+            $"ثبت {selected.Count} دیتابیس روی {_host.Text.Trim()} با تنظیمات مشترک؟\r\n" +
+            $"پوشه بکاپ: {_backupDirectory.Text.Trim()}\r\nزمان‌بندی: {ScheduleEditor.FormatCron(cron)}",
+            "تأیید افزودن گروهی", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+            MessageBoxDefaultButton.Button1) != DialogResult.Yes) return;
+
         SetBusy(true);
         var succeeded = 0;
         var errors = new List<string>();
@@ -277,7 +308,7 @@ internal sealed class DiscoverDatabasesForm : Form
                     var created = await _api.CreateDatabaseAsync(new CreateDatabaseRequest(
                         db.Name,
                         _host.Text.Trim(),
-                        (int)_port.Value,
+                        _port.Value == 0 ? null : (int)_port.Value,
                         db.Name,
                         NullIfWhiteSpace(_username.Text),
                         NullIfWhiteSpace(_password.Text),
@@ -285,12 +316,18 @@ internal sealed class DiscoverDatabasesForm : Form
                         _backupDirectory.Text.Trim(),
                         (int)_maxBackups.Value,
                         _verify.Checked,
-                        _schedule.ScheduleCron,
+                        cron,
                         true));
 
                     if (created is not null)
                     {
-                        await _api.TestDatabaseAsync(created.Id);
+                        AnyAdded = true;
+                        try { await _api.TestDatabaseAsync(created.Id); }
+                        catch (Exception ex)
+                        {
+                            errors.Add($"{db.Name} ثبت شد اما اتصال تأیید نشد. {SetupWizard.Guidance(ex)}");
+                            continue;
+                        }
                         succeeded++;
                     }
                 }
@@ -300,7 +337,6 @@ internal sealed class DiscoverDatabasesForm : Form
                 }
             }
 
-            AnyAdded = succeeded > 0;
 
             var message = $"{succeeded} دیتابیس با موفقیت به OdinVault اضافه شد.";
             if (errors.Count > 0)
@@ -326,7 +362,7 @@ internal sealed class DiscoverDatabasesForm : Form
         Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
         if (!busy)
             Cursor.Current = Cursors.Default;
-        _discoverButton.Enabled = !busy;
+        _host.Parent!.Enabled = _grid.Enabled = _discoverButton.Enabled = !busy;
         if (busy)
             _addSelectedButton.Enabled = false;
         else
@@ -335,13 +371,15 @@ internal sealed class DiscoverDatabasesForm : Form
 
     private void UpdateAddButtonState()
     {
-        _addSelectedButton.Enabled = _grid.Rows
+        var count = _grid.Rows
             .Cast<DataGridViewRow>()
-            .Any(r =>
+            .Count(r =>
                 r.Tag is DiscoveredDatabaseResponse item &&
                 item.CanBackup &&
                 !item.IsRegistered &&
                 Convert.ToBoolean(r.Cells["Selected"].Value ?? false));
+        _addSelectedButton.Text = $"افزودن موارد انتخاب‌شده ({count})";
+        _addSelectedButton.Enabled = count > 0 && _discoverButton.Enabled;
     }
 
     private static string? NullIfWhiteSpace(string? value) =>
