@@ -12,11 +12,13 @@ class OdinVaultServerStore {
 
   Future<List<OdinVaultServer>> load() async {
     final raw = await _storage.read(key: _key);
-    if (raw == null || raw.isEmpty) return <OdinVaultServer>[];
+    if (raw == null) return <OdinVaultServer>[];
     final decoded = jsonDecode(raw);
-    if (decoded is! List) return <OdinVaultServer>[];
+    if (decoded is! List || decoded.any((entry) => entry is! Map)) {
+      throw const FormatException('Invalid server list');
+    }
     return decoded
-        .whereType<Map>()
+        .cast<Map>()
         .map((e) => OdinVaultServer.fromJson(Map<String, dynamic>.from(e)))
         .toList();
   }

@@ -220,7 +220,7 @@ class MonitoringService {
               title: alert.title.isEmpty ? 'هشدار OdinVault' : alert.title,
               body: [
                 if (alert.databaseName.isNotEmpty) alert.databaseName,
-                if (alert.message.isNotEmpty) alert.message,
+                'جزئیات هشدار را در برنامه ببینید.',
                 server.name,
               ].join(' • '),
             );
@@ -416,20 +416,20 @@ class MonitoringService {
         if (at == null || !at.isAfter(since) || activeBackupIds.contains(backup.id) || backup.verificationStatus == 1) continue;
         if (backup.status == 2 && backup.verificationStatus == 3) {
           await notify('verify:${backup.id}:failed', backup.databaseEndpointId, backup.databaseName, at, 'verify',
-              'بررسی سلامت بکاپ ناموفق بود: ${backup.error?.trim().isNotEmpty == true ? backup.error : 'جزئیات را در Agent بررسی کنید.'}');
+              'بررسی سلامت بکاپ ناموفق بود. جزئیات را در Agent بررسی کنید.');
         } else if (backup.status == 2) {
           await notify('backup:${backup.id}:ok', backup.databaseEndpointId, backup.databaseName, at, 'backup',
               'بکاپ با موفقیت انجام شد.');
         } else if (backup.status == 3) {
           await notify('backup:${backup.id}:failed', backup.databaseEndpointId, backup.databaseName, at, 'backup',
-              'ساخت بکاپ ناموفق بود: ${backup.error?.trim().isNotEmpty == true ? backup.error : 'خطای نامشخص؛ گزارش سرور را بررسی کنید.'}');
+              'ساخت بکاپ ناموفق بود. جزئیات را در Agent بررسی کنید.');
         }
       }
       for (final job in overview.jobs.reversed) {
         final at = job.completedAtUtc ?? job.updatedAtUtc;
         if ((job.status != 3 && job.status != 4) || backupIds.contains(job.backupRecordId)) continue;
         await notify('job:${job.id}', job.databaseEndpointId, job.databaseName, at, 'backup',
-            'اجرای بکاپ ناموفق بود: ${job.errorMessage ?? job.errorCode ?? 'اجرای بکاپ قطع شد.'}');
+            'اجرای بکاپ ناموفق بود. جزئیات را در Agent بررسی کنید.');
       }
 
       final next = overview.nextBeforeUtc;

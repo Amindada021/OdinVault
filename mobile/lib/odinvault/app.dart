@@ -249,23 +249,63 @@ class _ServersPageState extends State<ServersPage> {
     );
   }
 
-  Future<void> _reload() async {
+  Future<void>? _pendingReload;
+  bool _saving = false;
+
+  Future<void> _reload() {
+    if (_saving) return Future<void>.value();
+    return _pendingReload ??= _readServers().whenComplete(() {
+      _pendingReload = null;
+    });
+  }
+
+  Future<void> _readServers() async {
     try {
+      final before = _servers;
       final servers = await _store.load();
-      if (!mounted) return;
+      if (!mounted || _saving || !identical(before, _servers)) return;
       setState(() {
         _servers = servers;
         _loading = false;
         _error = null;
       });
-      await _checkAll();
-      await MonitoringService.refreshHistoryBadge();
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'خواندن اتصال‌های ذخیره‌شده ناموفق بود: $e';
+        _error = 'اتصال‌ها خوانده نشدند. برای جلوگیری از بازنویسی، افزودن اتصال موقتاً غیرفعال است.';
       });
+      return;
+    }
+    await _checkAll();
+    try {
+      await MonitoringService.refreshHistoryBadge();
+    } catch (_) {
+      // Notification history is independent of the secure server list.
+    }
+  }
+
+  Future<bool> _saveServers(List<OdinVaultServer> next) async {
+    if (!mounted || _loading || _error != null) return false;
+    if (_saving) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ذخیره قبلی هنوز تمام نشده است. دوباره تلاش کنید.')),
+      );
+      return false;
+    }
+    _saving = true;
+    try {
+      await _store.save(next);
+      return mounted;
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ذخیره تغییرات اتصال ناموفق بود. دوباره تلاش کنید.')),
+        );
+      }
+      return false;
+    } finally {
+      _saving = false;
     }
   }
 
@@ -301,19 +341,11 @@ class _ServersPageState extends State<ServersPage> {
     if (server == null) return;
 
     final next = [..._servers, server];
-    try {
-      await _store.save(next);
-      if (!mounted) return;
-      setState(() {
-        _servers = next;
-        _health[server.id] = true;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('ذخیره اتصال ناموفق بود: $e')),
-      );
-    }
+    if (!await _saveServers(next) || !mounted) return;
+    setState(() {
+      _servers = next;
+      _health[server.id] = true;
+    });
   }
 
   Future<void> _edit(OdinVaultServer server) async {
@@ -326,16 +358,7 @@ class _ServersPageState extends State<ServersPage> {
     final next = _servers
         .map((x) => x.id == server.id ? updated : x)
         .toList();
-    try {
-      await _store.save(next);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('ذخیره تغییرات اتصال ناموفق بود: $e')),
-      );
-      return;
-    }
-    if (!mounted) return;
+    if (!await _saveServers(next) || !mounted) return;
     setState(() {
       _servers = next;
       _health[server.id] = null;
@@ -358,19 +381,11 @@ class _ServersPageState extends State<ServersPage> {
     if (answer != true) return;
 
     final next = _servers.where((x) => x.id != server.id).toList();
-    try {
-      await _store.save(next);
-      if (!mounted) return;
-      setState(() {
-        _servers = next;
-        _health.remove(server.id);
-      });
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('حذف اتصال ناموفق بود: $e')),
-      );
-    }
+    if (!await _saveServers(next) || !mounted) return;
+    setState(() {
+      _servers = next;
+      _health.remove(server.id);
+    });
   }
 
   @override
@@ -448,7 +463,7 @@ class _ServersPageState extends State<ServersPage> {
             ),
           ],
         ),
-        floatingActionButton: FloatingActionButton.extended(
+        floatingActionButton: _loading || _error != null ? null : FloatingActionButton.extended(
           onPressed: _add,
           icon: const Icon(Icons.add),
           label: const Text('افزودن Agent'),
