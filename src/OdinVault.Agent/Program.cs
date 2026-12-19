@@ -466,6 +466,9 @@ app.MapGet("/api/backups/{id:guid}/download", async (Guid id, OdinVaultDbContext
         return Results.NotFound(new { message = "Backup was not found." });
     if (record.Status != BackupStatus.Succeeded || string.IsNullOrWhiteSpace(record.FilePath) || !File.Exists(record.FilePath))
         return Results.NotFound(new { message = "Backup file is not available on this agent." });
+    if (!record.LocalFileAvailable || record.VerificationStatus is VerificationStatus.Pending or VerificationStatus.Failed)
+        return Results.Conflict(new { message = "Backup is unavailable or has not passed verification." });
+    context.Response.Headers.CacheControl = "private, no-store";
     // Older clients keep the existing zero-extra-read path. Hash and serve the same
     // open handle so retention or replacement cannot switch files between the two.
     if (context.Request.Headers["X-OdinVault-Want-SHA256"].ToString() == "1")
@@ -477,7 +480,6 @@ app.MapGet("/api/backups/{id:guid}/download", async (Guid id, OdinVaultDbContext
             var digest = await System.Security.Cryptography.SHA256.HashDataAsync(stream, ct);
             stream.Position = 0;
             context.Response.Headers["X-OdinVault-SHA256"] = Convert.ToHexString(digest);
-            context.Response.Headers.CacheControl = "private, no-store";
             return Results.File(stream, "application/octet-stream", record.FileName,
                 lastModified: File.GetLastWriteTimeUtc(record.FilePath), enableRangeProcessing: true);
         }

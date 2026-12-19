@@ -118,6 +118,8 @@ public sealed class BackupOrchestrator(
                 "Backup {BackupId} completed but verification failed. {VerificationError}",
                 record.Id,
                 result.VerificationError);
+            // Keep the diagnostic record and file, but never rotate a good copy for it.
+            throw new InvalidOperationException("Backup verification failed.");
         }
 
         // The local file is ready: clients may download while downstream work continues.
@@ -177,7 +179,9 @@ public sealed class BackupOrchestrator(
         var oldRecords = await db.BackupRecords
             .Where(x => x.DatabaseEndpointId == databaseId &&
                         x.Status == BackupStatus.Succeeded &&
-                        x.LocalFileAvailable)
+                        x.LocalFileAvailable &&
+                        (x.VerificationStatus == VerificationStatus.Verified ||
+                         x.VerificationStatus == VerificationStatus.NotRequested))
             .OrderByDescending(x => x.CompletedAtUtc)
             .Skip(maxBackups)
             .ToListAsync(cancellationToken);

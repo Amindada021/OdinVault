@@ -3881,7 +3881,9 @@ class _BackupTileState extends State<BackupTile> {
           '${_bytes(backup.sizeBytes)} • ${_formatDate(backup.completedAtUtc ?? backup.startedAtUtc)}',
         ),
         children: [
-          if (backup.status == 2 && backup.localFileAvailable)
+          if (backup.status == 2 && const {1, 3}.contains(backup.verificationStatus))
+            const ListTile(title: Text('تا تأیید سلامت این بکاپ، دانلود در دسترس نیست.'))
+          else if (backup.status == 2 && backup.localFileAvailable)
             Padding(
               padding: const EdgeInsets.all(12),
               child: FilledButton.icon(

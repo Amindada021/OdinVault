@@ -87,7 +87,9 @@ class OdinVaultApiClient {
         validateStatus: (status) => status == 200 || status == 503,
       ),
     );
-    return response.statusCode == 200 || response.statusCode == 503;
+    final data = response.data;
+    return data is Map && data['service'] == 'OdinVault.Agent' &&
+        (response.statusCode == 200 || response.statusCode == 503);
   }
 
   Future<OdinVaultBackupReport> backupReport({int days = 30}) async {
@@ -233,15 +235,22 @@ class OdinVaultApiClient {
       final percent = (job['percent'] as num?)?.toInt();
       onProgress?.call(stage, percent);
 
-      final backup = job['backup'];
-      if (backup is Map) {
-        return OdinVaultBackup.fromJson(Map<String, dynamic>.from(backup));
-      }
-
-      if (stage == 'failed') {
+      if (stage == 'failed' || stage == 'interrupted') {
         throw OdinVaultApiException(
           job['error']?.toString() ?? 'عملیات بکاپ ناموفق بود.',
         );
+      }
+
+      final backup = job['backup'];
+      if (backup is Map) {
+        final saved = OdinVaultBackup.fromJson(Map<String, dynamic>.from(backup));
+        if (saved.status != 2 || saved.verificationStatus == 3) {
+          throw const OdinVaultApiException('بکاپ یا بررسی سلامت آن ناموفق بود.');
+        }
+        if (saved.verificationStatus != 1) return saved;
+      }
+      if (stage == 'complete') {
+        throw const OdinVaultApiException('فایل بکاپ آماده نیست. تاریخچه را بررسی کنید.');
       }
 
       final jobId = job['id']?.toString();

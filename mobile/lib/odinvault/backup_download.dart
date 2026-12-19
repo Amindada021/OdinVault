@@ -79,7 +79,9 @@ class _BackupDownloadState extends State<_BackupDownload> with WidgetsBindingObs
     try {
       if (backup == null) await waitForBackup();
       if (closed || backup == null) return;
-      if (backup!.status != 2) throw const OdinVaultApiException('بکاپ آماده دانلود نیست.');
+      if (backup!.status != 2 || const {1, 3}.contains(backup!.verificationStatus)) throw const OdinVaultApiException('بکاپ آماده دانلود نیست.');
+      if (_background != null) await _background!.future;
+      if (closed) return;
       final folder = await files.invokeMethod<String>('ensureBackupFolder');
       if (folder == null) throw const OdinVaultApiException('برای ذخیره بکاپ، پوشه OdinVault را بسازید و انتخاب کنید.');
       if (closed) return;
@@ -102,7 +104,7 @@ class _BackupDownloadState extends State<_BackupDownload> with WidgetsBindingObs
         total = (status['total'] as num?)?.toInt() ?? (backup!.sizeBytes ?? 0);
         if (!mounted) return;
         setState(() {
-          stage = state; progress = total > 0 ? (received / total).clamp(0.0, 1.0) : null;
+          stage = state; progress = total > 0 ? (received / total).clamp(0.0, 1.0).toDouble() : null;
           saved = state == 'complete'; error = (state == 'failed' || state == 'cancelled') ? status['error']?.toString() : null;
           busy = activeDownloads.contains(state);
         });
@@ -121,6 +123,8 @@ class _BackupDownloadState extends State<_BackupDownload> with WidgetsBindingObs
       jobId = job['id'].toString();
     }
     while (!closed) {
+      if (_background != null) await _background!.future;
+      if (closed) return;
       final job = await widget.api.backupJob(jobId!);
       if (job['stage'] == 'failed' || job['stage'] == 'interrupted' || job['status'] == 3 || job['status'] == 4) {
         throw OdinVaultApiException(job['error']?.toString() ?? job['errorMessage']?.toString() ?? 'بکاپ ناموفق بود.');
@@ -133,10 +137,13 @@ class _BackupDownloadState extends State<_BackupDownload> with WidgetsBindingObs
         }
         final candidate = OdinVaultBackup.fromJson(data);
         final readyStage = const {'replicating', 'retention', 'complete'}.contains(job['stage']?.toString());
-        if (candidate.status == 2 && readyStage) {
+        if (candidate.status == 2 && verification != 1 && readyStage) {
           backup = candidate;
           return;
         }
+      }
+      if (job['stage'] == 'complete') {
+        throw const OdinVaultApiException('فایل بکاپ آماده نیست. تاریخچه را بررسی کنید.');
       }
       if (mounted) {
         setState(() {

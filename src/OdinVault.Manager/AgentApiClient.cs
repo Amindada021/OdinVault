@@ -308,7 +308,14 @@ internal sealed class AgentApiClient : IDisposable
             };
             progress?.Report(status);
             if (job.Stage == "failed") throw new InvalidOperationException(job.Error);
-            if (job.Backup is not null) return;
+            if (job.Backup is JsonElement backup)
+            {
+                if (backup.TryGetProperty("verificationStatus", out var check) && check.TryGetInt32(out var statusCode)
+                    && statusCode is 1 or 3)
+                    throw new InvalidOperationException("سلامت فایل بکاپ تأیید نشده است. تاریخچه را بررسی کنید.");
+                return;
+            }
+            if (job.Stage == "complete") throw new InvalidOperationException("فایل بکاپ در دسترس نیست. تاریخچه را بررسی کنید.");
             await Task.Delay(1500, cancellationToken);
             job = await SendAsync<BackupJobResponse>(HttpMethod.Get, $"api/backup-jobs/{job.Id}", null, cancellationToken);
         }
