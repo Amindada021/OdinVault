@@ -20,7 +20,7 @@ internal sealed class MainForm : Form
     private readonly DataGridView _grid = new();
     private readonly Button _refreshButton = new();
     private readonly Button _moreButton = new();
-    private readonly TextBox _findDatabase = new() { Width = 235, PlaceholderText = "جست‌وجوی نام، سرور یا دیتابیس", AccessibleName = "جست‌وجوی دیتابیس" };
+    private readonly TextBox _findDatabase = new() { Width = 235, PlaceholderText = "نام، سرور یا دیتابیس (Ctrl+F)", AccessibleName = "جست‌وجوی دیتابیس" };
     private readonly Button _discoverButton = new();
     private readonly Button _editButton = new();
     private readonly Button _testButton = new();
@@ -113,6 +113,20 @@ internal sealed class MainForm : Form
         KeyPreview = true;
         KeyDown += async (_, e) =>
         {
+            if (e.KeyData == (Keys.Control | Keys.F) && _currentPageKey is "dashboard" or "databases")
+            {
+                e.SuppressKeyPress = true;
+                if (_currentPageKey != "databases" || _currentDetailsDatabaseId != null) ShowPage("databases");
+                _findDatabase.Focus();
+                _findDatabase.SelectAll();
+                return;
+            }
+            if (e.KeyData == Keys.Escape && _findDatabase.Focused)
+            {
+                e.SuppressKeyPress = true;
+                _findDatabase.Clear();
+                return;
+            }
             if (e.KeyData == Keys.F1)
             {
                 e.SuppressKeyPress = true;

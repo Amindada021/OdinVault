@@ -96,10 +96,10 @@ internal sealed class OdinDialog : Form
         surface.Controls.Add(_buttons, 1, 2);
 
         AddButtons(buttons, palette);
-        if (buttons == MessageBoxButtons.YesNo) ApplyDefaultButton(MessageBoxDefaultButton.Button2);
 
         root.Controls.Add(surface);
         Controls.Add(root);
+        if (buttons == MessageBoxButtons.YesNo) ApplyDefaultButton(MessageBoxDefaultButton.Button2);
 
         Shown += (_, _) => Win11Backdrop.TryApply(this, transient: true, dark: palette.Dark);
     

@@ -170,12 +170,14 @@ internal sealed class SetupWizard : Form
         var text = error.Message;
         string tip = error switch
         {
+            System.ComponentModel.Win32Exception { NativeErrorCode: 1223 } => "اجازه شروع سرویس داده نشد. در صورت نیاز از مدیر ویندوز کمک بگیرید.",
             FileNotFoundException or UnauthorizedAccessException => "دسترسی حساب ویندوز به پوشه و کلید سرویس را بررسی کنید.",
             OperationCanceledException => "پاسخ به‌موقع نرسید. وضعیت سرویس و اینترنت را بررسی کنید.",
             HttpRequestException => "سرویس OdinVaultAgent و دسترسی محلی به پورت 5188 را بررسی کنید.",
             _ when text.Contains("certificate", StringComparison.OrdinalIgnoreCase) => "نام سرور و اعتبار گواهی SQL را بررسی کنید.",
             _ when text.Contains("login", StringComparison.OrdinalIgnoreCase) => "نام کاربری و رمز یا دسترسی حساب سرویس به SQL را بررسی کنید.",
             _ when text.Contains("directory", StringComparison.OrdinalIgnoreCase) || text.Contains("denied", StringComparison.OrdinalIgnoreCase) => "پوشه باید برای حساب سرویس SQL و سرویس بکاپ قابل نوشتن باشد.",
+            _ when text.Contains("کلید Agent") => "ابتدا سرویس بکاپ را اجرا و مجوز خواندن کلید را بررسی کنید.",
             _ when text.Contains("key", StringComparison.OrdinalIgnoreCase) || text.Contains("401") => "کلید مدیریت باید با کلید سرویس همین رایانه برابر باشد.",
             _ => "از راه‌اندازی و عیب‌یابی، اتصال و دسترسی‌ها را دوباره بررسی کنید."
         };
@@ -212,7 +214,12 @@ internal sealed class SetupWizard : Form
         {
             UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden
         });
-        if (process != null) await process.WaitForExitAsync(lifetime.Token);
+        if (process != null)
+        {
+            await process.WaitForExitAsync(lifetime.Token);
+            if (process.ExitCode == 1058)
+                throw new InvalidOperationException("سرویس غیرفعال است. نوع شروع OdinVaultAgent را در Services ویندوز بررسی کنید.");
+        }
         for (var i = 0; i < 6; i++)
         {
             await Task.Delay(1000, lifetime.Token);
@@ -307,6 +314,7 @@ internal sealed class SetupWizard : Form
                         var url = MobileUrl();
                         var result = await api.TestAgentEndpointAsync(url);
                         testedUrl = result.Success ? url : null;
+                        if (IsDisposed) return;
                         Status(result.Success ? "پاسخ از این رایانه دریافت شد. روی گوشی هم ذخیره اتصال را امتحان کنید." : "آدرس، گواهی و پورت را بررسی کنید. " + result.Message, !result.Success);
                     });
                     try { key.Text = api.GetApiKey(); }

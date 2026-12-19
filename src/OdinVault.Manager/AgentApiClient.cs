@@ -358,6 +358,14 @@ internal sealed class AgentApiClient : IDisposable
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
             throw new InvalidOperationException("آدرس اتصال موبایل باید یک URL معتبر HTTP یا HTTPS باشد.");
 
+        var managedUrl = Environment.GetEnvironmentVariable("ODINVAULT_MOBILE_BASE_URL");
+        if (!string.IsNullOrWhiteSpace(managedUrl))
+        {
+            if (string.Equals(managedUrl.Trim().TrimEnd('/'), value.Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                return;
+            throw new InvalidOperationException("آدرس گوشی از تنظیم ویندوز ODINVAULT_MOBILE_BASE_URL خوانده می‌شود. برای تغییر، از مدیر رایانه کمک بگیرید.");
+        }
+
         var directory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "OdinVault");
