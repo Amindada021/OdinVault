@@ -1391,7 +1391,7 @@ internal sealed class MainForm : Form
         "queued" => "در صف",
         "backup" => "ساخت بکاپ",
         "verify" => "بررسی سلامت",
-        "replicating" => "ارسال Replica",
+        "replicating" => "ارسال نسخه دوم",
         "retention" => "پاکسازی نگهداری",
         "complete" => "کامل",
         "failed" => "ناموفق",
@@ -1471,7 +1471,7 @@ internal sealed class MainForm : Form
         var toggle = new Button { Text = "فعال / غیرفعال", AutoSize = true, Height = 36 };
         toggle.Click += async (_, _) => await ToggleSelectedStorageAsync();
 
-        var replicaSetup = new Button { Text = "مقصدهای Replica", AutoSize = true, Height = 36 };
+        var replicaSetup = new Button { Text = "مقصدهای نسخه دوم", AutoSize = true, Height = 36 };
         replicaSetup.Click += (_, _) =>
         {
             using var dialog = new ReplicaSetupForm(_api);
@@ -1502,8 +1502,8 @@ internal sealed class MainForm : Form
         _storageGrid.Columns.Add("Status", "وضعیت");
         _storageGrid.Columns.Add("Endpoint", "مسیر / حساب / مقصد");
         _storageGrid.Columns.Add("Databases", "دیتابیس‌ها");
-        _storageGrid.Columns.Add("Success", "Replica موفق");
-        _storageGrid.Columns.Add("Failed", "Replica ناموفق");
+        _storageGrid.Columns.Add("Success", "ارسال موفق");
+        _storageGrid.Columns.Add("Failed", "ارسال ناموفق");
         _storageGrid.Columns.Add("LastSuccess", "آخرین موفقیت");
         _storageGrid.Columns.Add("LastError", "آخرین خطا");
         root.Controls.Add(BuildBackupsSection("مقصدهای ذخیره‌سازی", _storageGrid), 0, 2);
@@ -1725,7 +1725,7 @@ internal sealed class MainForm : Form
 
         root.Controls.Add(new Label
         {
-            Text = "Restore امن به دیتابیس جدید",
+            Text = "بازیابی در دیتابیس جدید",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleRight,
             Font = new Font(Font.FontFamily, 18F, FontStyle.Bold),
@@ -1735,12 +1735,12 @@ internal sealed class MainForm : Form
         root.Controls.Add(new Label
         {
             Text =
-                "در این نسخه Restore فقط از بکاپ موفقی که فایل Local آن روی Agent موجود است انجام می‌شود.\r\n\r\n" +
+                "یک بکاپ موفق انتخاب کنید که فایل آن روی رایانه سرویس موجود باشد.\r\n\r\n" +
                 "• دیتابیس مقصد باید نام جدید داشته باشد.\r\n" +
-                "• هیچ دیتابیس موجودی overwrite نمی‌شود.\r\n" +
-                "• قبل از اجرا RESTORE VERIFYONLY و FILELISTONLY انجام می‌شود.\r\n" +
+                "• دیتابیس‌های موجود جایگزین نمی‌شوند.\r\n" +
+                "• قبل از اجرا، سلامت بکاپ و فهرست فایل‌ها بررسی می‌شود.\r\n" +
                 "• مسیر MDF/LDF از مسیرهای پیش‌فرض خود SQL Server ساخته می‌شود.\r\n" +
-                "• اگر Backup یا Restore دیگری روی همان endpoint در حال اجرا باشد، عملیات شروع نمی‌شود.",
+                "• اگر سرور در حال بکاپ یا بازیابی است، تا پایان عملیات صبر کنید.",
             Dock = DockStyle.Fill,
             Padding = new Padding(18),
             TextAlign = ContentAlignment.TopRight,
@@ -1757,7 +1757,7 @@ internal sealed class MainForm : Form
 
         var start = new Button
         {
-            Text = "شروع Restore Wizard",
+            Text = "انتخاب بکاپ و بررسی مقصد",
             AutoSize = true,
             Height = 40,
             Padding = new Padding(14, 2, 14, 2)
@@ -2143,7 +2143,7 @@ internal sealed class MainForm : Form
         _reportDatabaseGrid.Columns.Add("Succeeded", "موفق");
         _reportDatabaseGrid.Columns.Add("Failed", "ناموفق");
         _reportDatabaseGrid.Columns.Add("Verify", "Verify ناموفق");
-        _reportDatabaseGrid.Columns.Add("Replica", "Replica ناموفق");
+        _reportDatabaseGrid.Columns.Add("Replica", "ارسال ناموفق");
         _reportDatabaseGrid.Columns.Add("AverageDuration", "میانگین مدت");
         _reportDatabaseGrid.Columns.Add("LatestSize", "آخرین حجم");
         _reportDatabaseGrid.Columns.Add("Growth", "رشد حجم");
@@ -2393,7 +2393,7 @@ internal sealed class MainForm : Form
         }, 0, 3);
         identityContent.Controls.Add(new Label
         {
-            Text = "OdinVault برای اجرای متمرکز Backup Jobها، بررسی سلامت فایل‌های بکاپ، نگهداری محلی و مقصدهای Replica، گزارش‌گیری و Restore طراحی شده است. Agent مستقل از Manager اجرا می‌شود و Manager مرکز کنترل و مانیتورینگ آن است.",
+            Text = "OdinVault برای اجرای متمرکز Backup Jobها، بررسی سلامت فایل‌های بکاپ، نگهداری محلی و مقصدهای نسخه دوم، گزارش‌گیری و Restore طراحی شده است. Agent مستقل از Manager اجرا می‌شود و Manager مرکز کنترل و مانیتورینگ آن است.",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.TopRight,
             AutoEllipsis = true,
@@ -2456,7 +2456,7 @@ internal sealed class MainForm : Form
         [
             "✓ بکاپ زمان‌بندی‌شده SQL Server",
             "✓ Verify و کنترل سلامت فایل بکاپ",
-            "✓ Restore امن به دیتابیس جدید",
+            "✓ بازیابی در دیتابیس جدید",
             "✓ Replica و مقصدهای ذخیره‌سازی",
             "✓ Google Drive و OdinVault Replica",
             "✓ اپ موبایل و اتصال امن به Agent",
@@ -2775,7 +2775,7 @@ internal sealed class MainForm : Form
 
         panel.Controls.Add(new Label
         {
-            Text = "مدیریت بکاپ SQL Server، Restore، Replica و مانیتورینگ.",
+            Text = "مدیریت بکاپ، بازیابی، ارسال نسخه دوم و پایش SQL Server.",
             AutoSize = true,
             MaximumSize = new Size(430, 0),
             Margin = new Padding(6)
@@ -3110,6 +3110,11 @@ internal sealed class MainForm : Form
             modernPanel.BackColor = surface;
             modernPanel.EdgeColor = border;
             modernPanel.Invalidate();
+        }
+        else if (control is Form or TabPage or NumericUpDown or ListBox)
+        {
+            control.BackColor = control is Form ? background : surface;
+            control.ForeColor = primary;
         }
         else if (control is TextBoxBase textBox)
         {
@@ -4049,7 +4054,7 @@ internal sealed class MainForm : Form
             "تنظیمات و تاریخچه OdinVault حذف می‌شود، اما فایل‌های بکاپ موجود روی دیسک نگه داشته می‌شوند.",
             "حذف اتصال دیتابیس",
             MessageBoxButtons.YesNo,
-            MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1);
+            MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
 
         if (answer != DialogResult.Yes)
             return;
@@ -4301,7 +4306,7 @@ internal sealed class EditDatabaseForm : Form
     private readonly NumericUpDown _maxBackups = new() { Minimum = 1, Maximum = 1000 };
     private readonly ScheduleEditor _schedule = new();
     private readonly CheckBox _trustCertificate = new() { Text = "اعتماد به گواهی بدون اعتبارسنجی", AutoSize = true };
-    private readonly CheckBox _verify = new() { Text = "Verify بعد از بکاپ", AutoSize = true };
+    private readonly CheckBox _verify = new() { Text = "بررسی سلامت بکاپ", AutoSize = true };
     private readonly CheckBox _enabled = new() { Text = "فعال", AutoSize = true };
 
     public UpdateDatabaseRequest? DatabaseRequest { get; private set; }
@@ -4319,6 +4324,8 @@ internal sealed class EditDatabaseForm : Form
         RightToLeft = RightToLeft.Yes;
         RightToLeftLayout = true;
 
+        _clearPassword.Enabled = database.HasPassword;
+        _clearPassword.CheckedChanged += (_, _) => _password.Enabled = !_clearPassword.Checked;
         _name.Text = database.Name;
         _host.Text = database.Host;
         _port.Value = Math.Clamp(database.Port ?? 0, 0, 65535);
@@ -4364,7 +4371,7 @@ internal sealed class EditDatabaseForm : Form
         AddField(panel, 3, "نام دیتابیس", _database);
         AddField(panel, 4, "کاربر SQL (اختیاری)", _username);
         AddField(panel, 5, hasPassword ? "رمز (خالی بماند تا تغییر نکند)" : "رمز SQL", _password);
-        AddField(panel, 6, "پوشه اصلی بکاپ‌ها", _backupDirectory);
+        AddField(panel, 6, "پوشه اصلی بکاپ‌ها", UiLayout.FolderInput(_backupDirectory));
         AddField(panel, 7, "تعداد نگهداری", _maxBackups);
         AddField(panel, 8, "زمان‌بندی", _schedule, 175);
 
@@ -4424,13 +4431,17 @@ internal sealed class EditDatabaseForm : Form
             return;
         }
 
+        if (_clearPassword.Checked && !OdinDialog.Confirm(this,
+            "رمز ذخیره‌شده حذف شود؟ اگر اتصال به این رمز نیاز داشته باشد، بکاپ بعدی انجام نمی‌شود."))
+            return;
+
         DatabaseRequest = new UpdateDatabaseRequest(
             _name.Text.Trim(),
             _host.Text.Trim(),
             _port.Value == 0 ? null : (int)_port.Value,
             _database.Text.Trim(),
             NullIfWhiteSpace(_username.Text),
-            string.IsNullOrWhiteSpace(_password.Text) ? null : _password.Text,
+            _clearPassword.Checked || string.IsNullOrWhiteSpace(_password.Text) ? null : _password.Text,
             _clearPassword.Checked,
             _trustCertificate.Checked,
             _enabled.Checked);
@@ -4485,7 +4496,7 @@ internal sealed class AddDatabaseForm : Form
     private readonly NumericUpDown _maxBackups = new() { Minimum = 1, Maximum = 1000, Value = 7 };
     private readonly ScheduleEditor _schedule = new();
     private readonly CheckBox _trustCertificate = new() { Text = "اعتماد به گواهی بدون اعتبارسنجی", Checked = false, AutoSize = true };
-    private readonly CheckBox _verify = new() { Text = "Verify بعد از بکاپ", Checked = true, AutoSize = true };
+    private readonly CheckBox _verify = new() { Text = "بررسی سلامت بکاپ", Checked = true, AutoSize = true };
     private readonly CheckBox _enabled = new() { Text = "فعال", Checked = true, AutoSize = true };
 
     public CreateDatabaseRequest? Request { get; private set; }
@@ -4518,7 +4529,7 @@ internal sealed class AddDatabaseForm : Form
         AddField(panel, 3, "نام دیتابیس", _database);
         AddField(panel, 4, "کاربر SQL (اختیاری)", _username);
         AddField(panel, 5, "رمز SQL", _password);
-        AddField(panel, 6, "پوشه اصلی بکاپ‌ها", _backupDirectory);
+        AddField(panel, 6, "پوشه اصلی بکاپ‌ها", UiLayout.FolderInput(_backupDirectory));
         AddField(panel, 7, "تعداد فایل محلی", _maxBackups);
         AddField(panel, 8, "زمان‌بندی", _schedule, 175);
 
@@ -4534,7 +4545,7 @@ internal sealed class AddDatabaseForm : Form
 
         var note = new Label
         {
-            Text = "مسیر بکاپ از دید SQL Server است. اگر Agent و SQL Server روی یک ماشین هستند، مسیر محلی مثل D:\\Backups\\OdinVault مناسب است.",
+            Text = "برای SQL روی رایانه دیگر، مسیر مشترک قابل دسترسی برای هر دو سرویس را وارد کنید.",
             AutoSize = true,
             MaximumSize = new Size(520, 0),
             ForeColor = SystemColors.GrayText

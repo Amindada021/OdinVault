@@ -44,7 +44,7 @@ internal sealed class RestoreWizardForm : Form
 
         root.Controls.Add(new Label
         {
-            Text = "Restore-to-new-DB",
+            Text = "ساخت دیتابیس جدید از بکاپ",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleRight,
             Font = new Font(Font.FontFamily, 17F, FontStyle.Bold)
@@ -86,7 +86,7 @@ internal sealed class RestoreWizardForm : Form
         };
         targetPanel.Controls.Add(targetDatabase, 0, 1);
 
-        preflightButton.Text = "پیش‌بررسی Restore";
+        preflightButton.Text = "پیش‌بررسی بازیابی";
         preflightButton.Dock = DockStyle.Fill;
         preflightButton.Margin = new Padding(10, 22, 0, 0);
         preflightButton.Click += async (_, _) => await RunPreflightAsync();
@@ -98,7 +98,7 @@ internal sealed class RestoreWizardForm : Form
         preflightSummary.ReadOnly = true;
         preflightSummary.ScrollBars = ScrollBars.Vertical;
         preflightSummary.BackColor = Color.White;
-        preflightSummary.Text = "پس از پیش‌بررسی، اطلاعات Backup، SQL Server و فایل‌های مقصد اینجا نمایش داده می‌شود.";
+        preflightSummary.Text = "پس از پیش‌بررسی، اطلاعات بکاپ، SQL Server و فایل‌های مقصد اینجا نمایش داده می‌شود.";
         root.Controls.Add(preflightSummary, 0, 3);
 
         var confirmPanel = new TableLayoutPanel
@@ -107,7 +107,7 @@ internal sealed class RestoreWizardForm : Form
             ColumnCount = 1,
             RowCount = 2
         };
-        confirm.Text = "تأیید می‌کنم Restore فقط به دیتابیس جدید انجام شود و نام مقصد را بررسی کرده‌ام.";
+        confirm.Text = "تأیید می‌کنم بازیابی فقط به دیتابیس جدید انجام شود و نام مقصد را بررسی کرده‌ام.";
         confirm.AutoSize = true;
         confirm.Enabled = false;
         confirm.CheckedChanged += (_, _) =>
@@ -135,7 +135,7 @@ internal sealed class RestoreWizardForm : Form
         progress.MarqueeAnimationSpeed = 0;
         actions.Controls.Add(progress, 0, 0);
 
-        restoreButton.Text = "اجرای Restore";
+        restoreButton.Text = "اجرای بازیابی";
         restoreButton.Enabled = false;
         restoreButton.Dock = DockStyle.Fill;
         restoreButton.Click += async (_, _) => await RunRestoreAsync();
@@ -159,7 +159,7 @@ internal sealed class RestoreWizardForm : Form
             e.Cancel = true;
             OdinDialog.Show(
                 this,
-                "Restore در حال اجراست. تا پایان عملیات این پنجره را نبندید.",
+                "بازیابی در حال اجراست. تا پایان عملیات این پنجره را نبندید.",
                 "OdinVault",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
@@ -188,7 +188,7 @@ internal sealed class RestoreWizardForm : Form
             if (backupCombo.Items.Count > 0)
                 backupCombo.SelectedIndex = 0;
             else
-                selectedBackupInfo.Text = "هیچ بکاپ موفق با فایل Local موجود پیدا نشد.";
+                selectedBackupInfo.Text = "هیچ بکاپ موفق با فایل محلی موجود پیدا نشد.";
         }
         catch (Exception ex)
         {
@@ -236,12 +236,12 @@ internal sealed class RestoreWizardForm : Form
             return;
         }
 
-        SetBusy(true, "در حال Verify و بررسی فایل‌های Restore...");
+        SetBusy(true, "در حال بررسی سلامت و فایل‌های بکاپ...");
         try
         {
             var result = await api.PreflightRestoreAsync(item.Backup.Id, target);
             if (result is null)
-                throw new InvalidOperationException("Agent نتیجه پیش‌بررسی Restore را برنگرداند.");
+                throw new InvalidOperationException("Agent نتیجه پیش‌بررسی بازیابی را برنگرداند.");
 
             currentPreflight = result;
             confirm.Enabled = true;
@@ -262,7 +262,7 @@ internal sealed class RestoreWizardForm : Form
                 $"Log path: {result.LogDirectory}{Environment.NewLine}{Environment.NewLine}" +
                 $"File plan:{Environment.NewLine}{files}";
 
-            status.Text = "پیش‌بررسی موفق بود. برای اجرای Restore تأیید نهایی را فعال کنید.";
+            status.Text = "پیش‌بررسی موفق بود. برای اجرای بازیابی تأیید نهایی را فعال کنید.";
         }
         catch (Exception ex)
         {
@@ -271,7 +271,7 @@ internal sealed class RestoreWizardForm : Form
             confirm.Checked = false;
             restoreButton.Enabled = false;
             status.Text = "پیش‌بررسی ناموفق بود.";
-            OdinDialog.Show(this, ex.Message, "Restore Preflight", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            OdinDialog.Show(this, ex.Message, "بررسی پیش از بازیابی", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
         {
@@ -290,8 +290,8 @@ internal sealed class RestoreWizardForm : Form
 
         var answer = OdinDialog.Show(
             this,
-            $"دیتابیس جدید «{currentPreflight.TargetDatabaseName}» از بکاپ انتخاب‌شده ساخته شود؟\n\nاین عملیات دیتابیس موجودی را overwrite نمی‌کند.",
-            "تأیید Restore",
+            $"دیتابیس جدید «{currentPreflight.TargetDatabaseName}» از بکاپ انتخاب‌شده ساخته شود؟\n\nاین عملیات دیتابیس موجودی را جایگزین نمی‌کند.",
+            "تأیید بازیابی",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Warning,
             MessageBoxDefaultButton.Button2);
@@ -300,7 +300,7 @@ internal sealed class RestoreWizardForm : Form
             return;
 
         restoreRunning = true;
-        SetBusy(true, "Restore در حال اجراست؛ این پنجره را نبندید...");
+        SetBusy(true, "بازیابی در حال اجراست؛ این پنجره را نبندید...");
         try
         {
             var result = await api.RestoreToNewDatabaseAsync(
@@ -308,19 +308,19 @@ internal sealed class RestoreWizardForm : Form
                 currentPreflight.TargetDatabaseName);
 
             if (result is null)
-                throw new InvalidOperationException("Agent نتیجه Restore را برنگرداند.");
+                throw new InvalidOperationException("Agent نتیجه بازیابی را برنگرداند.");
 
             progress.MarqueeAnimationSpeed = 0;
             progress.Style = ProgressBarStyle.Continuous;
             progress.Value = 100;
 
             status.Text =
-                $"Restore موفق شد. دیتابیس {result.TargetDatabaseName} در {FormatDuration(result.DurationSeconds)} بازیابی شد.";
+                $"بازیابی انجام شد. دیتابیس {result.TargetDatabaseName} در {FormatDuration(result.DurationSeconds)} بازیابی شد.";
 
             OdinDialog.Show(
                 this,
                 status.Text,
-                "Restore موفق",
+                "بازیابی موفق",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
 
@@ -330,8 +330,8 @@ internal sealed class RestoreWizardForm : Form
         }
         catch (Exception ex)
         {
-            status.Text = "Restore ناموفق بود.";
-            OdinDialog.Show(this, ex.Message, "Restore", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            status.Text = "بازیابی ناموفق بود.";
+            OdinDialog.Show(this, ex.Message, "بازیابی", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {

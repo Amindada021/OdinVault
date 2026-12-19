@@ -80,7 +80,7 @@ internal sealed class DiscoverDatabasesForm : Form
         AddField(fields, 0, 2, "پورت (۰ خودکار)", _port);
         AddField(fields, 1, 0, "کاربر SQL", _username);
         AddField(fields, 1, 2, "رمز SQL", _password);
-        AddField(fields, 2, 0, "مسیر بکاپ", _backupDirectory);
+        AddField(fields, 2, 0, "مسیر بکاپ", UiLayout.FolderInput(_backupDirectory));
         AddField(fields, 2, 2, "تعداد نگهداری", _maxBackups);
         AddField(fields, 3, 0, "زمان‌بندی", _schedule);
 
@@ -293,7 +293,7 @@ internal sealed class DiscoverDatabasesForm : Form
             $"ثبت {selected.Count} دیتابیس روی {_host.Text.Trim()} با تنظیمات مشترک؟\r\n" +
             $"پوشه بکاپ: {_backupDirectory.Text.Trim()}\r\nزمان‌بندی: {ScheduleEditor.FormatCron(cron)}",
             "تأیید افزودن گروهی", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
-            MessageBoxDefaultButton.Button1) != DialogResult.Yes) return;
+            MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
 
         SetBusy(true);
         var succeeded = 0;

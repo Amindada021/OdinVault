@@ -3,7 +3,7 @@ namespace OdinVault.Manager;
 internal static class UiLayout
 {
     private static string _currentLanguage = "fa";
-    private static readonly Dictionary<TableLayoutPanel, TableLayoutSnapshot> TableSnapshots = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TableLayoutPanel, TableLayoutSnapshot> TableSnapshots = new();
 
     public static string CurrentLanguage => _currentLanguage;
 
@@ -17,6 +17,53 @@ internal static class UiLayout
         var effectiveLanguage = language ?? _currentLanguage;
         SetLanguage(effectiveLanguage);
         ApplyRecursive(root, UiText.IsPersian(effectiveLanguage), effectiveLanguage, translateText);
+        if (root is AddDatabaseForm or EditDatabaseForm or DiscoverDatabasesForm or RestoreWizardForm
+            or ReplicaSetupForm or ReplicaReceiverForm or StorageTargetEditForm)
+        {
+            var dialog = (Form)root;
+            dialog.Load -= PrepareDialog;
+            dialog.Load += PrepareDialog;
+        }
+    }
+
+    private static void PrepareDialog(object? sender, EventArgs e)
+    {
+        if (sender is not Form form) return;
+        if (form.Owner is MainForm { IsOdinDarkTheme: true }) MainForm.StyleDark(form);
+        var area = Screen.FromControl(form.Owner ?? form).WorkingArea;
+        if (form.Width <= area.Width && form.Height <= area.Height &&
+            form.MinimumSize.Width <= area.Width && form.MinimumSize.Height <= area.Height) return;
+
+        var content = form.Controls[0];
+        var preferred = form.ClientSize;
+        form.MinimumSize = new Size(Math.Min(area.Width, 480), Math.Min(area.Height, 350));
+        form.AutoScroll = true;
+        content.Dock = DockStyle.None;
+        content.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+        content.Location = Point.Empty;
+        void Fit() => content.Size = new Size(Math.Max(preferred.Width, form.ClientSize.Width),
+            Math.Max(preferred.Height, form.ClientSize.Height));
+        form.ClientSizeChanged += (_, _) => Fit();
+        var width = Math.Min(form.Width, area.Width);
+        var height = Math.Min(form.Height, area.Height);
+        form.SetBounds(area.Left + (area.Width - width) / 2, area.Top + (area.Height - height) / 2, width, height);
+        Fit();
+    }
+
+    internal static Control FolderInput(TextBox path)
+    {
+        var panel = new Panel();
+        path.Dock = DockStyle.Fill;
+        path.RightToLeft = RightToLeft.No;
+        var browse = new Button { Dock = DockStyle.Right, Text = "…", Width = 42, AccessibleName = "انتخاب پوشه بکاپ" };
+        browse.Click += (_, _) =>
+        {
+            using var picker = new FolderBrowserDialog { Description = "پوشه قابل دسترسی برای سرویس بکاپ و SQL Server" };
+            if (picker.ShowDialog(panel) == DialogResult.OK) path.Text = picker.SelectedPath;
+        };
+        panel.Controls.Add(path);
+        panel.Controls.Add(browse);
+        return panel;
     }
 
     private static void ApplyRecursive(
@@ -88,7 +135,7 @@ internal static class UiLayout
                             table.GetColumn(child),
                             Math.Max(1, table.GetColumnSpan(child)))));
 
-            TableSnapshots[table] = snapshot;
+            TableSnapshots.Add(table, snapshot);
         }
 
         if (snapshot.ColumnCount != table.ColumnCount)
