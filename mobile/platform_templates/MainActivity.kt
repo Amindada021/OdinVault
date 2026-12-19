@@ -38,7 +38,7 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(state: android.os.Bundle?) {
         super.onCreate(state)
         delaySeconds = lockSettings.getInt("seconds", -1)
-        val root = findViewById<android.view.ViewGroup>(android.R.id.content)
+        val root = requireNotNull(findViewById<android.view.ViewGroup>(android.R.id.content))
         flutterContent = root.getChildAt(0)
         notice = android.widget.TextView(this).apply {
             text = "OdinVault قفل است"
@@ -70,7 +70,7 @@ class MainActivity : FlutterActivity() {
         flutterContent.visibility = android.view.View.INVISIBLE
         shield.visibility = android.view.View.VISIBLE
         getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-            .hideSoftInputFromWindow(flutterContent.windowToken, 0)
+            ?.hideSoftInputFromWindow(flutterContent.windowToken, 0)
     }
 
     private fun reveal() {

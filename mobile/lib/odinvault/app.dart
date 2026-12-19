@@ -369,6 +369,7 @@ class _ServersPageState extends State<ServersPage> with _QuickAccess<ServersPage
       if (!mounted || _saving || !identical(before, _servers)) return;
       setState(() {
         _servers = servers;
+        _health.removeWhere((id, _) => !servers.any((server) => server.id == id));
         _loading = false;
         _error = null;
       });
@@ -412,28 +413,30 @@ class _ServersPageState extends State<ServersPage> with _QuickAccess<ServersPage
     }
   }
 
+  final _probes = <String, Object>{};
+
+  Future<void> _probe(OdinVaultServer server) async {
+    final request = Object();
+    _probes[server.id] = request;
+    bool ok;
+    try {
+      ok = await OdinVaultApiClient(server, requestTimeout: const Duration(seconds: 8)).reachable();
+    } catch (_) {
+      ok = false;
+    }
+    if (!mounted || _probes[server.id] != request) return;
+    _probes.remove(server.id);
+    if (_servers.contains(server)) setState(() => _health[server.id] = ok);
+  }
+
   Future<void> _checkAll() async {
     if (!mounted || _checking || _servers.isEmpty) return;
     setState(() => _checking = true);
-
-    final results = await Future.wait(
-      _servers.map((server) async {
-        try {
-          final ok = await OdinVaultApiClient(server, requestTimeout: const Duration(seconds: 8)).reachable();
-          return MapEntry(server.id, ok);
-        } catch (_) {
-          return MapEntry(server.id, false);
-        }
-      }),
-    );
-
-    if (!mounted) return;
-    setState(() {
-      _health
-        ..clear()
-        ..addEntries(results.where((entry) => _servers.any((s) => s.id == entry.key)));
-      _checking = false;
-    });
+    try {
+      await Future.wait(_servers.map(_probe));
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
   }
 
   Future<void> _add() async {
@@ -466,7 +469,7 @@ class _ServersPageState extends State<ServersPage> with _QuickAccess<ServersPage
       _servers = next;
       _health[server.id] = null;
     });
-    await _checkAll();
+    await _probe(updated);
   }
 
   Future<void> _remove(OdinVaultServer server) async {
@@ -645,16 +648,26 @@ class _ServersPageState extends State<ServersPage> with _QuickAccess<ServersPage
                                 onTap: () {
                                   unawaited(_remember(server.id));
                                   Navigator.push(
-                                  context,
-                                  MaterialPageRoute(builder: (_) => AgentPage(server: server)),
-                                ).then((_) { if (mounted) _checkAll(); });
+                                    context,
+                                    MaterialPageRoute(builder: (_) => AgentPage(server: server)),
+                                  ).then((_) { if (mounted) unawaited(_probe(server)); });
                                 },
                                 child: Padding(
                                   padding: const EdgeInsets.all(14),
                                   child: Row(
                                     children: [
                                       _star(server.id),
-                                      CircleAvatar(
+                                      if (health == false)
+                                        IconButton(
+                                          tooltip: 'بررسی دوباره همین سرور',
+                                          icon: const Icon(Icons.refresh),
+                                          onPressed: () {
+                                            setState(() => _health[server.id] = null);
+                                            unawaited(_probe(server));
+                                          },
+                                        )
+                                      else
+                                        CircleAvatar(
                                         radius: 15,
                                         child: Icon(
                                           health == true
@@ -911,9 +924,29 @@ class _AddServerDialogState extends State<AddServerDialog> with WidgetsBindingOb
     );
 
     try {
-      if (!await OdinVaultApiClient(server).reachable()) {
+      final client = OdinVaultApiClient(server);
+      final previous = widget.server;
+      if (previous != null && previous.apiKey == server.apiKey &&
+          previous.baseUrl != server.baseUrl) {
+        final approved = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('آدرس اتصال تغییر کرده است'),
+            content: Text('کلید قبلی به این آدرس ارسال شود؟\n${server.baseUrl}'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('انصراف')),
+              FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('تأیید آدرس')),
+            ],
+          ),
+        );
+        if (!mounted || approved != true) return;
+      }
+      if (!await client.reachable()) {
         throw const OdinVaultApiException('اتصال به Agent برقرار نشد.');
       }
+      // The public health endpoint does not validate the supplied API key.
+      if (!mounted) return;
+      await client.databases();
       if (mounted) Navigator.pop(context, server);
     } catch (e) {
       if (mounted) setState(() => error = OdinVaultApiException.from(e).message);
@@ -924,6 +957,7 @@ class _AddServerDialogState extends State<AddServerDialog> with WidgetsBindingOb
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+        scrollable: true,
         title: Text(widget.server == null ? 'افزودن OdinVault Agent' : 'ویرایش اتصال Agent'),
         content: SizedBox(
           width: 480,
@@ -940,16 +974,25 @@ class _AddServerDialogState extends State<AddServerDialog> with WidgetsBindingOb
               const SizedBox(height: 12),
               TextField(
                 controller: url,
+                enabled: !busy,
+                autocorrect: false,
+                enableSuggestions: false,
+                keyboardType: TextInputType.url,
+                onChanged: (_) => setState(() {}),
                 textDirection: TextDirection.ltr,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
+                  helperMaxLines: 3,
+                  helperText: url.text.trim().toLowerCase().startsWith('https://')
+                      ? null : 'HTTP رمزگذاری ندارد. فقط در شبکه مطمئن استفاده کنید.',
                   labelText: 'آدرس Agent',
                   hintText: 'http://192.168.1.10:5188',
-                  prefixIcon: Icon(Icons.link),
+                  prefixIcon: const Icon(Icons.link),
                 ),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: key,
+                enabled: !busy,
                 autocorrect: false,
                 enableSuggestions: false,
                 enableIMEPersonalizedLearning: false,
@@ -1028,6 +1071,7 @@ class _AgentPageState extends State<AgentPage> with _QuickAccess<AgentPage> {
   }
 
   Future<void> load() async {
+    if (!mounted) return;
     final generation = ++_loadGeneration;
     setState(() => refreshing = true);
     final sectionErrors = <String>[];
@@ -1488,7 +1532,10 @@ class _AgentPageState extends State<AgentPage> with _QuickAccess<AgentPage> {
                 color: Theme.of(context).colorScheme.errorContainer,
                 child: Padding(
                   padding: const EdgeInsets.all(12),
-                  child: Text(error!),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(error!),
+                    if (databases != null) const Text('برخی اطلاعات ممکن است مربوط به دریافت قبلی باشند.'),
+                  ]),
                 ),
               ),
             _DashboardOverviewCard(
@@ -1568,7 +1615,9 @@ class _AgentPageState extends State<AgentPage> with _QuickAccess<AgentPage> {
                   ),
                 ),
               ),
-            if (dbs == null)
+            if (dbs == null && !refreshing)
+              OutlinedButton.icon(onPressed: load, icon: const Icon(Icons.refresh), label: const Text('تلاش مجدد'))
+            else if (dbs == null)
               const LinearProgressIndicator()
             else if (dbs.isEmpty && query.isNotEmpty)
               const Padding(
