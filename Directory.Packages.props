@@ -8,7 +8,7 @@
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.12" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.12" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.12" />
-    <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.0.3" />
+    <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.0.4" />
     <PackageVersion Include="Cronos" Version="0.13.0" />
     <PackageVersion Include="Google.Apis.Drive.v3" Version="1.76.0.4261" />
     <PackageVersion Include="ReaLTaiizor" Version="3.8.2.1" />
