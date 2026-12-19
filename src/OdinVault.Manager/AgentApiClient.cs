@@ -307,8 +307,8 @@ internal sealed class AgentApiClient : IDisposable
                 _ => "در حال انجام"
             };
             progress?.Report(status);
-            if (job.Backup is not null) return;
             if (job.Stage == "failed") throw new InvalidOperationException(job.Error);
+            if (job.Backup is not null) return;
             await Task.Delay(1500, cancellationToken);
             job = await SendAsync<BackupJobResponse>(HttpMethod.Get, $"api/backup-jobs/{job.Id}", null, cancellationToken);
         }
@@ -431,6 +431,9 @@ internal sealed class AgentApiClient : IDisposable
             var health = await response.Content.ReadFromJsonAsync<HealthResponse>(
                 JsonOptions,
                 cancellationToken);
+
+            if (!string.Equals(health?.Service, "OdinVault.Agent", StringComparison.OrdinalIgnoreCase))
+                return new AgentEndpointProbeResult(false, "پاسخ مربوط به سرویس OdinVault نیست. آدرس و پورت را بررسی کنید.");
 
             return new AgentEndpointProbeResult(
                 health?.Status?.Equals("healthy", StringComparison.OrdinalIgnoreCase) == true,

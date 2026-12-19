@@ -289,6 +289,19 @@ internal sealed class SetupWizard : Form
                     catch { address.Text = $"http://{Environment.MachineName}:5188"; }
                     Explain("در برنامه اندروید «افزودن Agent» را بزنید. آدرس این رایانه و کلید زیر را وارد کنید. گوشی باید به این نشانی دسترسی داشته باشد.", address);
                     Explain("برای ارتباط بیرون شبکه از HTTPS معتبر استفاده کنید. ذخیره این آدرس، پورت سرویس را تغییر نمی‌دهد.");
+                    var choose = ActionButton("انتخاب آدرس شبکه این رایانه");
+                    choose.Click += (_, _) => MobileConnectionPage.ChooseNetwork(choose, ip =>
+                    {
+                        if (!Uri.TryCreate(address.Text, UriKind.Absolute, out var current) ||
+                            current.Scheme is not ("http" or "https"))
+                        {
+                            Status("ابتدا آدرس را با http یا https و پورت وارد کنید.", true);
+                            return;
+                        }
+                        address.Text = new UriBuilder(current.Scheme, ip, current.Port).Uri.GetLeftPart(UriPartial.Authority);
+                        Status("آدرس شبکه انتخاب شد. برای HTTPS باید آدرس با گواهی مطابقت داشته باشد.");
+                    });
+                    body.Controls.Add(choose);
                     Option("بررسی آدرس از این رایانه", async () =>
                     {
                         var url = MobileUrl();

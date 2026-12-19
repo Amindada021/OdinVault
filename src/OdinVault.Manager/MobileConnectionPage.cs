@@ -1,3 +1,6 @@
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+
 namespace OdinVault.Manager;
 
 internal sealed class MobileConnectionPage : UserControl
@@ -61,7 +64,7 @@ internal sealed class MobileConnectionPage : UserControl
         root.Controls.Add(BuildEndpointCard(), 0, 0);
         root.Controls.Add(BuildSecurityCard(), 1, 0);
         root.Controls.Add(BuildTestCard(), 0, 1);
-        root.Controls.Add(BuildFutureCard(), 1, 1);
+        root.Controls.Add(BuildPhoneGuide(), 1, 1);
 
         Controls.Add(root);
     }
@@ -102,9 +105,9 @@ internal sealed class MobileConnectionPage : UserControl
         endpoint.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         endpoint.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        endpoint.Controls.Add(Caption("Protocol"), 0, 0);
-        endpoint.Controls.Add(Caption("Base / Host"), 2, 0);
-        endpoint.Controls.Add(Caption("Port"), 4, 0);
+        endpoint.Controls.Add(Caption("پروتکل"), 0, 0);
+        endpoint.Controls.Add(Caption("نام یا IP"), 2, 0);
+        endpoint.Controls.Add(Caption("پورت"), 4, 0);
 
         _scheme.Dock = DockStyle.Fill;
         _scheme.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -114,7 +117,7 @@ internal sealed class MobileConnectionPage : UserControl
 
         _host.Dock = DockStyle.Fill;
         _host.RightToLeft = RightToLeft.No;
-        _host.PlaceholderText = "188.213.65.140 یا vault.example.com";
+        _host.PlaceholderText = "vault.example.com";
         _host.TextChanged += (_, _) => UpdatePreview();
         endpoint.Controls.Add(_host, 3, 0);
 
@@ -124,7 +127,7 @@ internal sealed class MobileConnectionPage : UserControl
         _port.TextChanged += (_, _) => UpdatePreview();
         endpoint.Controls.Add(_port, 5, 0);
 
-        var note = Description("Port اختیاری است؛ برای HTTPS استاندارد می‌توانید آن را خالی بگذارید.");
+        var note = Description("پورت اختیاری است. برای HTTPS استاندارد می‌توانید آن را خالی بگذارید.");
         endpoint.Controls.Add(note, 0, 1);
         endpoint.SetColumnSpan(note, 6);
         content.Controls.Add(endpoint, 0, 2);
@@ -137,7 +140,7 @@ internal sealed class MobileConnectionPage : UserControl
         };
         previewPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
         previewPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        previewPanel.Controls.Add(Caption("URL نهایی"), 0, 0);
+        previewPanel.Controls.Add(Caption("آدرس نهایی"), 0, 0);
         _preview.Dock = DockStyle.Fill;
         _preview.TextAlign = ContentAlignment.MiddleLeft;
         _preview.RightToLeft = RightToLeft.No;
@@ -147,7 +150,7 @@ internal sealed class MobileConnectionPage : UserControl
         content.Controls.Add(previewPanel, 0, 3);
 
         content.Controls.Add(Description(
-            "برای اتصال از اینترنت، Port باید در Firewall/NAT قابل دسترس باشد. برای دامنه می‌توانید SSL و Reverse Proxy استفاده کنید."), 0, 4);
+            "ذخیره آدرس، پورت سرویس یا فایروال را تغییر نمی‌دهد. برای اینترنت فقط از HTTPS معتبر یا شبکه خصوصی امن استفاده کنید."), 0, 4);
 
         var save = CreateButton("ذخیره آدرس اتصال", primary: true);
         save.Click += (_, _) => SaveEndpoint(showMessage: true);
@@ -184,7 +187,7 @@ internal sealed class MobileConnectionPage : UserControl
         content.Controls.Add(_showKey, 0, 3);
 
         content.Controls.Add(Description(
-            "کلید را فقط روی دستگاه‌های مورد اعتماد وارد کنید. در نسخه‌های بعدی این بخش محل Pairing، QR و مدیریت دستگاه‌ها خواهد بود."), 0, 4);
+            "کلید را فقط روی دستگاه‌های مورد اعتماد وارد کنید. کلید را در پیام‌رسان یا تصویر صفحه به اشتراک نگذارید."), 0, 4);
 
         var copy = CreateButton("کپی API Key");
         copy.Click += (_, _) =>
@@ -226,10 +229,10 @@ internal sealed class MobileConnectionPage : UserControl
         content.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
 
         content.Controls.Add(Title("بررسی اتصال"), 0, 0);
-        content.Controls.Add(Description("Port و خود Agent را جداگانه تست کنید. نتیجه هر تست در Modal نمایش داده می‌شود."), 0, 1);
+        content.Controls.Add(Description("این بررسی از ویندوز انجام می‌شود. اتصال نهایی را روی گوشی بررسی کنید."), 0, 1);
         content.Controls.Add(Description(
-            "• بررسی Port: اتصال TCP به Host/Port\r\n" +
-            "• تست Agent: بررسی /api/health بدون ارسال کلید"), 0, 2);
+            "• بررسی پورت برای تشخیص مشکل شبکه و فایروال\r\n" +
+            "• بررسی سرویس بکاپ بدون ارسال کلید"), 0, 2);
 
         var actions = new FlowLayoutPanel
         {
@@ -248,7 +251,7 @@ internal sealed class MobileConnectionPage : UserControl
         return Card(content);
     }
 
-    private Control BuildFutureCard()
+    private Control BuildPhoneGuide()
     {
         var content = new TableLayoutPanel
         {
@@ -262,25 +265,40 @@ internal sealed class MobileConnectionPage : UserControl
         content.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         content.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
 
-        content.Controls.Add(Title("Mobile Hub"), 0, 0);
+        content.Controls.Add(Title("روی گوشی چه کنم؟"), 0, 0);
         content.Controls.Add(Description(
-            "این بخش برای توسعه آینده آماده است:\r\n\r\n" +
-            "• QR Pairing\r\n" +
-            "• دستگاه‌های متصل\r\n" +
-            "• لغو دسترسی یک دستگاه\r\n" +
-            "• Domain / SSL status\r\n" +
-            "• آخرین اتصال موبایل"), 0, 1);
-
-        content.Controls.Add(new Label
-        {
-            Text = "آماده برای توسعه نسخه‌های بعدی",
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleRight,
-            ForeColor = Color.FromArgb(37, 99, 235),
-            Font = new Font(Font.FontFamily, 9.5F, FontStyle.Bold)
-        }, 0, 2);
-
+            "۱. گوشی را به شبکه امن همین رایانه وصل کنید.\r\n" +
+            "۲. در اندروید یک اتصال اضافه کنید و آدرس نهایی و کلید را وارد کنید.\r\n" +
+            "۳. اتصال را روی گوشی ذخیره کنید. اگر نام رایانه پیدا نشد، آدرس شبکه را از پایین انتخاب کنید و دوباره بررسی کنید."), 0, 1);
+        var choose = CreateButton("انتخاب آدرس شبکه این رایانه");
+        choose.Click += (_, _) => ChooseNetwork(choose, ip => _host.Text = ip);
+        content.Controls.Add(choose, 0, 2);
         return Card(content);
+    }
+
+    internal static void ChooseNetwork(Button anchor, Action<string> choose)
+    {
+        var menu = new ContextMenuStrip();
+        try
+        {
+            foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (adapter.OperationalStatus != OperationalStatus.Up ||
+                    adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                foreach (var entry in adapter.GetIPProperties().UnicastAddresses)
+                {
+                    if (entry.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                    var ip = entry.Address.ToString();
+                    if (ip.StartsWith("169.254.", StringComparison.Ordinal)) continue;
+                    menu.Items.Add($"{ip}   •   {adapter.Name}", null, (_, _) => choose(ip));
+                }
+            }
+        }
+        catch (NetworkInformationException) { /* Manual host entry remains available. */ }
+        if (menu.Items.Count == 0)
+            menu.Items.Add("آدرس پیدا نشد. شبکه را بررسی کنید یا نام سرور را وارد کنید.").Enabled = false;
+        menu.Closed += (_, _) => anchor.BeginInvoke(new Action(menu.Dispose));
+        menu.Show(anchor, 0, anchor.Height);
     }
 
     private async Task TestPortAsync(Button button)
@@ -301,17 +319,17 @@ internal sealed class MobileConnectionPage : UserControl
                       $"Host: {host}{Environment.NewLine}" +
                       $"Port: {port}{Environment.NewLine}" +
                       $"Latency: {(result.LatencyMilliseconds.HasValue ? $"{result.LatencyMilliseconds.Value:0} ms" : "نامشخص")}"
-                    : $"اتصال به Port برقرار نشد.{Environment.NewLine}{Environment.NewLine}" +
+                    : $"اتصال برقرار نشد. پورت و دسترسی شبکه داخلی را بررسی کنید.{Environment.NewLine}{Environment.NewLine}" +
                       $"Host: {host}{Environment.NewLine}" +
                       $"Port: {port}{Environment.NewLine}" +
                       $"جزئیات: {result.Error}",
-                "بررسی Port",
+                "بررسی پورت",
                 MessageBoxButtons.OK,
                 result.IsOpen ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
         catch (Exception ex)
         {
-            OdinDialog.Show(this, ex.Message, "بررسی Port", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            OdinDialog.Show(this, ex.Message, "بررسی پورت", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
@@ -333,8 +351,8 @@ internal sealed class MobileConnectionPage : UserControl
             OdinDialog.Show(
                 this,
                 result.Success
-                    ? $"Agent با موفقیت پاسخ داد.{Environment.NewLine}{Environment.NewLine}URL: {url}{Environment.NewLine}Status: {result.Message}"
-                    : $"اتصال Agent ناموفق بود.{Environment.NewLine}{Environment.NewLine}URL: {url}{Environment.NewLine}جزئیات: {result.Message}",
+                    ? $"سرویس از این رایانه پاسخ داد. اتصال را روی گوشی هم ذخیره کنید.{Environment.NewLine}{Environment.NewLine}URL: {url}{Environment.NewLine}Status: {result.Message}"
+                    : $"سرویس پاسخ معتبر نداد. آدرس، پورت و گواهی را بررسی کنید.{Environment.NewLine}{Environment.NewLine}URL: {url}{Environment.NewLine}جزئیات: {result.Message}",
                 "تست اتصال Agent",
                 MessageBoxButtons.OK,
                 result.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
@@ -408,7 +426,7 @@ internal sealed class MobileConnectionPage : UserControl
         if (!string.IsNullOrWhiteSpace(portText))
         {
             if (!int.TryParse(portText, out var parsed) || parsed is < 1 or > 65535)
-                throw new InvalidOperationException("Port باید بین 1 تا 65535 باشد.");
+                throw new InvalidOperationException("پورت باید بین 1 تا 65535 باشد.");
             port = parsed;
         }
 
@@ -426,14 +444,14 @@ internal sealed class MobileConnectionPage : UserControl
     {
         var host = _host.Text.Trim();
         if (string.IsNullOrWhiteSpace(host))
-            throw new InvalidOperationException("Base / Host الزامی است.");
+            throw new InvalidOperationException("نام یا IP الزامی است.");
 
         if (host.Contains("://", StringComparison.Ordinal) ||
             host.Contains('/') || host.Contains('?') || host.Contains('#') || host.Contains('@'))
-            throw new InvalidOperationException("در Base / Host فقط IP یا نام دامنه را وارد کنید.");
+            throw new InvalidOperationException("در نام یا IP فقط IP یا نام دامنه را وارد کنید.");
 
         if (Uri.CheckHostName(host) == UriHostNameType.Unknown)
-            throw new InvalidOperationException("Base / Host معتبر نیست.");
+            throw new InvalidOperationException("نام یا IP معتبر نیست.");
 
         return host;
     }
@@ -445,7 +463,7 @@ internal sealed class MobileConnectionPage : UserControl
             return string.Equals(Convert.ToString(_scheme.SelectedItem), "https", StringComparison.OrdinalIgnoreCase) ? 443 : 80;
 
         if (!int.TryParse(text, out var port) || port is < 1 or > 65535)
-            throw new InvalidOperationException("Port باید بین 1 تا 65535 باشد.");
+            throw new InvalidOperationException("پورت باید بین 1 تا 65535 باشد.");
 
         return port;
     }
