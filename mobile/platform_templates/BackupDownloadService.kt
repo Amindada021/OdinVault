@@ -139,7 +139,7 @@ class BackupDownloadService : Service() {
         return START_NOT_STICKY
     }
 
-    private var expired = false
+    @Volatile private var expired = false
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         expired = true
@@ -187,7 +187,7 @@ class BackupDownloadService : Service() {
                 if (state == "complete" || state == "failed") {
                     val title = if (state == "failed") "دانلود ناموفق بود" else if (job.verified)
                         "بکاپ ذخیره شد • SHA-256 تأیید شد" else "ذخیره شد • بدون هش سرور"
-                    manager.notify(ID + 1, builder().setContentTitle(title).setAutoCancel(true).build())
+                    runCatching { manager.notify(ID + 1, builder().setContentTitle(title).setAutoCancel(true).build()) }
                 }
                 if (!expired) pump()
             }
@@ -205,6 +205,8 @@ class BackupDownloadService : Service() {
             } catch (e: IOException) {
                 job.checkStop()
                 if (e is javax.net.ssl.SSLException || attempt >= 3) throw e
+                job.connection?.disconnect()
+                job.connection = null
                 progress(job, "retrying", part.length(), job.expected)
                 repeat(10 shl attempt) { Thread.sleep(250); job.checkStop() }
                 attempt++
@@ -342,7 +344,7 @@ class BackupDownloadService : Service() {
             "retrying" -> "تلاش مجدد برای اتصال"
             else -> "دانلود بکاپ"
         }
-        manager.notify(ID, notification(job, title))
+        if (!expired) runCatching { manager.notify(ID, notification(job, title)) }
     }
 
     @Suppress("DEPRECATION")

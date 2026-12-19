@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'api_client.dart';
 import 'models.dart';
 import 'server_store.dart';
+import 'monitoring_service.dart';
 
 Future<void> showBackupDownload(BuildContext context, OdinVaultApiClient api,
     {required String databaseName, OdinVaultBackup? backup, String? databaseId}) => showDialog<void>(
@@ -22,7 +23,7 @@ class _BackupDownload extends StatefulWidget {
   State<_BackupDownload> createState() => _BackupDownloadState();
 }
 
-class _BackupDownloadState extends State<_BackupDownload> {
+class _BackupDownloadState extends State<_BackupDownload> with WidgetsBindingObserver {
   static const files = MethodChannel('odinvault/files');
   OdinVaultBackup? backup;
   String? jobId;
@@ -40,7 +41,38 @@ class _BackupDownloadState extends State<_BackupDownload> {
   bool closed = false;
 
   @override
-  void initState() { super.initState(); backup = widget.backup; run(); }
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    backup = widget.backup;
+    run();
+  }
+
+  static bool askedForNotification = false;
+  bool notifications = false;
+  Completer<void>? _background;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _background?.complete();
+      _background = null;
+    } else {
+      _background ??= Completer<void>();
+    }
+  }
+
+  Future<void> checkNotifications() async {
+    try {
+      notifications = await MonitoringService.notificationPermissionGranted();
+      if (!notifications && !askedForNotification && mounted) {
+        askedForNotification = true;
+        notifications = await MonitoringService.requestNotificationPermission();
+      }
+    } on PlatformException {
+      notifications = false;
+    }
+  }
 
   Future<void> run() async {
     if (mounted) setState(() { busy = true; error = null; });
@@ -51,11 +83,16 @@ class _BackupDownloadState extends State<_BackupDownload> {
       final folder = await files.invokeMethod<String>('ensureBackupFolder');
       if (folder == null) throw const OdinVaultApiException('برای ذخیره بکاپ، پوشه OdinVault را بسازید و انتخاب کنید.');
       if (closed) return;
+      await checkNotifications();
+      if (_background != null) await _background!.future;
+      if (closed) return;
       token = await files.invokeMethod<String>('startBackupDownload', {
           'serverId': widget.api.serverId, 'baseUrl': widget.api.baseUrl, 'apiKey': widget.api.apiKey, 'backupId': backup!.id,
           'fileName': backup!.fileName, 'databaseName': widget.databaseName, 'agentName': widget.api.serverName, 'expectedSize': backup!.sizeBytes ?? 0,
       });
       while (!closed) {
+        if (_background != null) await _background!.future;
+        if (closed) return;
         final status = await downloadStatus();
         if (status.isEmpty) throw const OdinVaultApiException('وضعیت دانلود در دسترس نیست.');
         verified = status['verified'] == true;
@@ -126,7 +163,12 @@ class _BackupDownloadState extends State<_BackupDownload> {
   }
 
   @override
-  void dispose() { closed = true; super.dispose(); }
+  void dispose() {
+    closed = true;
+    WidgetsBinding.instance.removeObserver(this);
+    _background?.complete();
+    super.dispose();
+  }
 
   String get title => switch (stage) {
     'queued' => 'در صف ساخت بکاپ',
@@ -166,7 +208,18 @@ class _BackupDownloadState extends State<_BackupDownload> {
         const SizedBox(height: 12),
         if (stage == 'downloading' && speed > 0) Text(rateLabel(speed, total, received)),
         if (saved) Text(verified ? 'SHA-256 تأیید شد' : 'هش سرور در دسترس نبود'),
-        Text(saved ? 'بکاپ در پوشه OdinVault، داخل پوشه ${widget.databaseName} ذخیره شد.' : busy && activeDownloads.contains(stage) ? 'دانلود مستقل از این پنجره ادامه پیدا می‌کند. پیشرفت و لغو از اعلان اندروید هم در دسترس است.' : 'اگر فایل قابل شناسایی باشد، دریافت از محل توقف ادامه می‌یابد.', textAlign: TextAlign.center),
+        if (saved)
+          Text('بکاپ در پوشه OdinVault، داخل پوشه ${widget.databaseName} ذخیره شد.', textAlign: TextAlign.center)
+        else if (stage == 'waiting')
+          const Text('پس از پایان دانلود قبلی، دریافت شروع می‌شود. می‌توانید این پنجره را ببندید.')
+        else if (stage == 'saving')
+          const Text('در حال نوشتن فایل در پوشه انتخابی…')
+        else if (busy && activeDownloads.contains(stage))
+          Text(notifications
+              ? 'پس از بستن این پنجره، پیشرفت و لغو از اعلان اندروید در دسترس است.'
+              : 'اعلان‌ها خاموش‌اند. برای پیگیری به بکاپ‌های گوشی و سپس صف دانلود بروید.')
+        else if (!busy && !saved)
+          const Text('اگر فایل قابل شناسایی باشد، دریافت از محل توقف ادامه می‌یابد.'),
         if (error?.isNotEmpty == true) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
       ])),
       actions: [
