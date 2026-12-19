@@ -7,6 +7,15 @@
 #define ManagerExeName "OdinVault.Manager.exe"
 #define ServiceName "OdinVaultAgent"
 
+#ifdef NativeArm64
+  #define PackagePrefix "OdinVault-Setup-arm64-v"
+  #define TargetArch "arm64"
+#else
+  #define PackagePrefix "OdinVault-Setup-v"
+  #define TargetArch "x64compatible"
+  #define PayloadRoot "..\artifacts"
+#endif
+
 [Setup]
 AppId={{D83DA5AC-3F02-4A75-A2E1-36F7A690E712}
 AppName={#MyAppName}
@@ -15,12 +24,12 @@ AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\OdinVault
 DefaultGroupName=OdinVault
 OutputDir=output
-OutputBaseFilename=OdinVault-Setup-v{#MyAppVersion}
+OutputBaseFilename={#PackagePrefix}{#MyAppVersion}
 SetupIconFile=..\src\OdinVault.Manager\Assets\OdinVault.ico
 Compression=lzma2
 SolidCompression=yes
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#TargetArch}
+ArchitecturesInstallIn64BitMode={#TargetArch}
 PrivilegesRequired=admin
 CloseApplications=yes
 RestartApplications=no
@@ -30,8 +39,8 @@ Uninstallable=yes
 CreateUninstallRegKey=yes
 
 [Files]
-Source: "..\artifacts\agent\*"; DestDir: "{app}\Agent"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\artifacts\manager\*"; DestDir: "{app}\Manager"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadRoot}\agent\*"; DestDir: "{app}\Agent"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadRoot}\manager\*"; DestDir: "{app}\Manager"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Dirs]
 Name: "{commonappdata}\OdinVault"

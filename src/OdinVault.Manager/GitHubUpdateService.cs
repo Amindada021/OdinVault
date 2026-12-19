@@ -47,15 +47,21 @@ internal sealed class GitHubUpdateService : IDisposable
         if (!TryParseVersion(release.TagName, out var latestVersion))
             throw new InvalidOperationException($"نسخه Release نامعتبر است: {release.TagName}");
 
+        var nativeArm = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture ==
+            System.Runtime.InteropServices.Architecture.Arm64;
+        var prefix = nativeArm ? "OdinVault-Setup-arm64-v" : "OdinVault-Setup-v";
         var installer = release.Assets?
             .FirstOrDefault(x =>
-                x.Name.StartsWith("OdinVault-Setup-v", StringComparison.OrdinalIgnoreCase) &&
+                x.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
                 x.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
 
         var checksum = release.Assets?
             .FirstOrDefault(x =>
                 installer is not null &&
                 string.Equals(x.Name, installer.Name + ".sha256", StringComparison.OrdinalIgnoreCase));
+
+        if (nativeArm && (installer is null || checksum is null) && latestVersion > GetCurrentVersion())
+            throw new InvalidOperationException("نصب‌کننده ARM64 و هش آن برای این نسخه منتشر نشده‌اند.");
 
         var currentVersion = GetCurrentVersion();
 
@@ -85,7 +91,7 @@ internal sealed class GitHubUpdateService : IDisposable
 
         var safeTag = string.Concat(update.TagName.Select(ch =>
             Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
-        var destination = Path.Combine(directory, $"OdinVault-Setup-{safeTag}.exe");
+        var destination = Path.Combine(directory, $"{prefix}{safeTag}.exe");
 
         var expectedHashText = await _httpClient.GetStringAsync(update.ChecksumDownloadUrl, cancellationToken);
         var expectedHash = expectedHashText
