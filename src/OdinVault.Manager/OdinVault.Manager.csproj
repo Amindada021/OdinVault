@@ -20,6 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../WindowsShared/BackupDownload.cs" Link="Shared/BackupDownload.cs" />
     <Compile Include="../WindowsShared/DatabaseFavorites.cs" Link="Shared/DatabaseFavorites.cs" />
   </ItemGroup>
 </Project>

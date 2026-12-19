@@ -472,6 +472,9 @@ internal sealed class AgentApiClient : IDisposable
         return request;
     }
 
+    public Task DownloadBackupAsync(Guid id, long? size) =>
+        OdinVault.WindowsShared.BackupDownload.SaveAsync(_longRunningHttpClient, LoadApiKey, id, size);
+
     private static string LoadApiKey()
     {
         var configured = Environment.GetEnvironmentVariable("ODINVAULT_API_KEY");

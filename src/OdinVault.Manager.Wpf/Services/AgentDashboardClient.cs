@@ -50,6 +50,9 @@ internal sealed class AgentDashboardClient : IDisposable
   using var response=await http.SendAsync(request); response.EnsureSuccessStatusCode();
   return await response.Content.ReadFromJsonAsync<DashboardResponse>(Json);
  }
+    public Task DownloadBackupAsync(Guid id, long? size) =>
+        OdinVault.WindowsShared.BackupDownload.SaveAsync(longRunning, LoadApiKey, id, size);
+
  static string LoadApiKey(){var configured=Environment.GetEnvironmentVariable("ODINVAULT_API_KEY");if(!string.IsNullOrWhiteSpace(configured))return configured.Trim();var p=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),"OdinVault","agent-api-key.txt");if(!File.Exists(p))throw new InvalidOperationException($"کلید Agent پیدا نشد: {p}");var key=File.ReadAllText(p).Trim();if(string.IsNullOrWhiteSpace(key))throw new InvalidOperationException("فایل کلید Agent خالی است.");return key;}
  public void Dispose(){http.Dispose();longRunning.Dispose();}
 }

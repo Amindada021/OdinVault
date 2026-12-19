@@ -1056,6 +1056,15 @@ internal sealed class MainForm : Form
         _backupHistoryGrid.Columns.Add("Duration", "مدت");
         _backupHistoryGrid.Columns.Add("Local", "فایل Local");
         _backupHistoryGrid.Columns.Add("Error", "خطا");
+        _backupHistoryGrid.Columns.Add(new DataGridViewButtonColumn { Name = "Download", HeaderText = "دریافت" });
+        _backupHistoryGrid.CellContentClick += async (_, e) =>
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex != _backupHistoryGrid.Columns["Download"]!.Index ||
+                _backupHistoryGrid.Rows[e.RowIndex].Tag is not Guid id) return;
+            var backup = _backupOverview?.Backups.FirstOrDefault(b => b.Id == id);
+            if (backup is { Status: 2, LocalFileAvailable: true, VerificationStatus: not (1 or 3) })
+                await _api.DownloadBackupAsync(id, backup.SizeBytes);
+        };
     }
 
     private static void ConfigureReadOnlyGrid(DataGridView grid)
@@ -1206,6 +1215,8 @@ internal sealed class MainForm : Form
 
             var row = _backupHistoryGrid.Rows[rowIndex];
             row.Tag = backup.Id;
+            row.Cells["Download"].Value = backup is { Status: 2, LocalFileAvailable: true, VerificationStatus: not (1 or 3) }
+                ? "دانلود" : "—";
             if (backup.Status == 3 || backup.VerificationStatus == 3)
                 row.DefaultCellStyle.ForeColor = Color.FromArgb(155, 55, 55);
         }

@@ -14,6 +14,7 @@
     <FileVersion>0.2.27.0</FileVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../WindowsShared/BackupDownload.cs" Link="Shared/BackupDownload.cs" />
     <Compile Include="../WindowsShared/DatabaseFavorites.cs" Link="Shared/DatabaseFavorites.cs" />
   </ItemGroup>
 </Project>
