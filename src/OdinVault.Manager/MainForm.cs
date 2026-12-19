@@ -1,3 +1,4 @@
+using OdinVault.WindowsShared;
 namespace OdinVault.Manager;
 
 internal sealed class MainForm : Form
@@ -3200,6 +3201,18 @@ internal sealed class MainForm : Form
             ThreeState = false,
             ReadOnly = false
         });
+        _grid.Columns.Add(new DataGridViewButtonColumn { Name = "Favorite", HeaderText = "★", FillWeight = 42 });
+        _grid.CellContentClick += (_, e) =>
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex != _grid.Columns["Favorite"]!.Index) return;
+            var row = _grid.Rows[e.RowIndex];
+            if (row.Tag is not Guid id) return;
+            try
+            {
+                row.Cells["Favorite"].Value = DatabaseFavorites.Toggle(id) ? "★" : "☆";
+            }
+            catch (Exception ex) { ShowError(ex); }
+        };
         _grid.Columns.Add("Name", "نام");
         _grid.Columns.Add("Server", "سرور");
         _grid.Columns.Add("Database", "دیتابیس");
@@ -3213,7 +3226,7 @@ internal sealed class MainForm : Form
 
         _grid.CellDoubleClick += async (_, e) =>
         {
-            if (e.RowIndex >= 0 && _grid.Rows[e.RowIndex].Tag is Guid id)
+            if (e.RowIndex >= 0 && e.ColumnIndex != _grid.Columns["Favorite"]!.Index && _grid.Rows[e.RowIndex].Tag is Guid id)
                 await ShowDatabaseDetailsAsync(id);
         };
     }
@@ -3339,13 +3352,16 @@ internal sealed class MainForm : Form
 
             var databases = await databasesTask;
             var overviews = (await overviewsTask).ToDictionary(x => x.Id);
+            var favorites = DatabaseFavorites.Load();
+            var focused = _grid.CurrentRow?.Tag as Guid?;
             _grid.Rows.Clear();
 
-            foreach (var db in databases)
+            foreach (var db in databases.OrderByDescending(x => favorites.Contains(x.Id)))
             {
                 overviews.TryGetValue(db.Id, out var overview);
                 var rowIndex = _grid.Rows.Add(
                     false,
+                    favorites.Contains(db.Id) ? "★" : "☆",
                     db.Name,
                     db.Port is > 0 ? $"{db.Host}:{db.Port}" : db.Host,
                     db.DatabaseName,
@@ -3360,6 +3376,7 @@ internal sealed class MainForm : Form
                     db.IsEnabled ? "بله" : "خیر");
 
                 _grid.Rows[rowIndex].Tag = db.Id;
+                if (db.Id == focused) _grid.CurrentCell = _grid.Rows[rowIndex].Cells["Name"];
                 foreach (DataGridViewCell cell in _grid.Rows[rowIndex].Cells)
                 {
                     if (cell.OwningColumn.Name != "Selected")

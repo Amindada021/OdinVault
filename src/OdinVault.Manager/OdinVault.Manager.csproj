@@ -19,4 +19,7 @@
     <PackageReference Include="ReaLTaiizor" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../WindowsShared/DatabaseFavorites.cs" Link="Shared/DatabaseFavorites.cs" />
+  </ItemGroup>
 </Project>
