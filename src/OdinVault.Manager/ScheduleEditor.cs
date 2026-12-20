@@ -169,8 +169,6 @@ internal sealed class ScheduleEditor : UserControl
                 .ThenBy(x => x.Minute)
                 .ToArray();
 
-            if (localTimes.Length > 0 && !UiText.IsPersian(UiLayout.CurrentLanguage))
-                return "Daily at " + string.Join(", ", localTimes.Select(FormatTime));
             if (localTimes.Length == 1)
             {
                 _singleTime.Value = ToPickerValue(localTimes[0]);
