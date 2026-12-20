@@ -75,7 +75,12 @@ class _BackupDownloadState extends State<_BackupDownload> with WidgetsBindingObs
   }
 
   Future<void> run() async {
-    if (mounted) setState(() { busy = true; error = null; });
+    if (mounted) setState(() { busy = true; error = null; token = null; });
+    if (stage == 'failed' && backup == null) {
+      stage = 'queued';
+      jobId = null;
+      requestId = null;
+    }
     try {
       if (backup == null) await waitForBackup();
       if (closed || backup == null) return;
@@ -120,19 +125,25 @@ class _BackupDownloadState extends State<_BackupDownload> with WidgetsBindingObs
     if (jobId == null) {
       requestId ??= widget.api.createRequestId();
       final job = await widget.api.startBackupJob(widget.databaseId!, requestId: requestId!);
-      jobId = job['id'].toString();
+      jobId = job['id']?.toString();
+      if (jobId == null || jobId!.isEmpty) {
+        jobId = null;
+        throw const OdinVaultApiException('پاسخ عملیات بکاپ معتبر نیست.');
+      }
     }
     while (!closed) {
       if (_background != null) await _background!.future;
       if (closed) return;
       final job = await widget.api.backupJob(jobId!);
       if (job['stage'] == 'failed' || job['stage'] == 'interrupted' || job['status'] == 3 || job['status'] == 4) {
+        stage = 'failed';
         throw OdinVaultApiException(job['error']?.toString() ?? job['errorMessage']?.toString() ?? 'بکاپ ناموفق بود.');
       }
       if (job['backup'] is Map) {
         final data = Map<String, dynamic>.from(job['backup'] as Map);
         final verification = (data['verificationStatus'] as num?)?.toInt();
         if (verification == 3) {
+          stage = 'failed';
           throw const OdinVaultApiException('بکاپ ساخته شد، اما بررسی سلامت آن ناموفق بود؛ دانلود فایل تأییدنشده شروع نشد.');
         }
         final candidate = OdinVaultBackup.fromJson(data);
@@ -231,7 +242,7 @@ class _BackupDownloadState extends State<_BackupDownload> with WidgetsBindingObs
       ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('بستن')),
-        if (busy && activeDownloads.contains(stage) && stage != 'saving') ...[
+        if (busy && token != null && activeDownloads.contains(stage) && stage != 'saving') ...[
           TextButton(onPressed: () => command('pause'), child: const Text('توقف')),
           TextButton(onPressed: () => command('cancel'), child: const Text('لغو دانلود')),
         ],

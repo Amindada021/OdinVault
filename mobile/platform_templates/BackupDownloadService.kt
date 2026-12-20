@@ -41,6 +41,13 @@ class BackupDownloadService : Service() {
         private var active: Job? = null
         private fun store(c: Context) = c.getSharedPreferences("download_history_v2", Context.MODE_PRIVATE)
         private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+        private fun discardPartial(c: Context, job: Job) {
+            // Only a private, token-scoped staging file, never the chosen SAF document.
+            val part = File(c.noBackupFilesDir, "downloads/" + job.token + ".part")
+            runCatching { part.delete() }
+            runCatching { File(part.path + ".sha").delete() }
+        }
+
         private fun record(c: Context, job: Job) {
             val prefs = store(c)
             val edit = prefs.edit()
@@ -119,7 +126,10 @@ class BackupDownloadService : Service() {
                 job.stop = if (action == "pause") "paused" else "cancelled"
                 job.connection?.let { Thread { runCatching { it.disconnect() } }.start() }
             } else {
-                if (action == "cancel") jobs.remove(token)
+                if (action == "cancel") {
+                    jobs.remove(token)
+                    discardPartial(c, job)
+                }
                 job.publish(if (action == "pause") "paused" else "cancelled",
                     job.snapshot["received"] as? Long ?: 0L)
                 record(c, job)
@@ -143,7 +153,10 @@ class BackupDownloadService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         expired = true
-        jobs.values.toList().forEach { command(this, it.token, "pause") }
+        jobs.values.toList().forEach {
+            if (it === active) it.stop = "paused"
+            command(this, it.token, "pause")
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -158,12 +171,26 @@ class BackupDownloadService : Service() {
         }
         active = job
         job.publish("starting")
-        startForeground(ID, notification(job, "آماده‌سازی دانلود"))
+        try {
+            startForeground(ID, notification(job, "آماده‌سازی دانلود"))
+        } catch (_: RuntimeException) {
+            active = null
+            for (item in jobs.values.toList()) {
+                if (item.snapshot["state"] == "paused") continue
+                jobs.remove(item.token)
+                item.publish("failed", error = "شروع دانلود مجاز نیست. برنامه را باز کنید و دوباره تلاش کنید.")
+                record(this, item)
+            }
+            stopSelf()
+            return
+        }
         Thread {
-            val part = File(noBackupFilesDir, "downloads").apply { mkdirs() }.resolve(job.token + ".part")
+            val part = File(noBackupFilesDir, "downloads").resolve(job.token + ".part")
             var state = "complete"
             var error = ""
             try {
+                val directory = requireNotNull(part.parentFile)
+                if (!directory.isDirectory && !directory.mkdirs()) throw IOException()
                 transfer(job, part)
             } catch (e: Exception) {
                 state = job.stop.ifEmpty { "failed" }
@@ -176,6 +203,7 @@ class BackupDownloadService : Service() {
                 }
             }
             val received = if (state == "complete") job.snapshot["total"] as Long else part.length()
+            if (state == "cancelled") discardPartial(this, job)
             Handler(Looper.getMainLooper()).post {
                 job.publish(state, received, job.snapshot["total"] as Long, error = error)
                 if (state != "paused") jobs.remove(job.token)
@@ -221,7 +249,9 @@ class BackupDownloadService : Service() {
         job.checkStop()
         val tree = Uri.parse(job.folder)
         val db = safeName(job.args.getStringExtra("databaseName") ?: "Database")
-        val fileName = safeName((job.args.getStringExtra("agentName") ?: "Agent") + "__" + job.name)
+        val agent = safeName(job.args.getStringExtra("agentName") ?: "Agent").take(40)
+        val stem = safeName(job.name).let { if (it.endsWith(".bak", true)) it.dropLast(4) else it }
+        val fileName = safeName(agent + "__" + stem).take(115) + ".bak"
         val selected = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         val selectedName = contentResolver.query(selected, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
             null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
@@ -232,7 +262,16 @@ class BackupDownloadService : Service() {
         try {
             requireNotNull(contentResolver.openOutputStream(target, "w")).use { out ->
                 part.inputStream().use { input ->
-                    check(input.copyTo(out, 1024 * 1024) == total)
+                    val buffer = ByteArray(256 * 1024)
+                    var written = 0L
+                    while (true) {
+                        job.checkStop()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                        written += n
+                    }
+                    check(written == total)
                 }
             }
         } catch (e: Exception) {
@@ -251,7 +290,9 @@ class BackupDownloadService : Service() {
         val previous = if (marker.exists()) marker.readText().trim() else ""
         // Without a validator a partial file could belong to an older backup.
         val offset = if (previous.matches(Regex("[a-f0-9]{64}")) || previous.startsWith("date:")) part.length() else 0L
-        val c = URL("$base/api/backups/$id/download").openConnection() as HttpURLConnection
+        val url = URL("$base/api/backups/$id/download")
+        require(url.protocol in listOf("https", "http") && url.userInfo == null && url.query == null && url.ref == null)
+        val c = url.openConnection() as HttpURLConnection
         job.connection = c
         c.instanceFollowRedirects = false
         c.connectTimeout = 15000
@@ -280,6 +321,15 @@ class BackupDownloadService : Service() {
                 (code == 416 && range != "bytes */$offset"))) {
             marker.delete()
             throw IOException()
+        }
+        if (code == 206) {
+            val end = range.substringAfter('-').substringBefore('/').toLongOrNull()
+            val length = range.substringAfter('/').toLongOrNull()
+            if (end == null || length == null || end < offset || end != length - 1 ||
+                (c.contentLengthLong >= 0 && c.contentLengthLong != length - offset)) {
+                marker.delete()
+                throw IOException()
+            }
         }
         val total = if (code == 200) c.contentLengthLong.takeIf { it > 0 } ?: job.expected
             else range.substringAfter('/').toLongOrNull() ?: throw TransferError("بازه دانلود نامعتبر است.")

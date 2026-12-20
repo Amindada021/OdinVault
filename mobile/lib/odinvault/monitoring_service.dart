@@ -266,7 +266,7 @@ class MonitoringService {
     final enabled = prefs.getBool(_monitorEnabledKey) ?? true;
     if (enabled) {
       await _ensureBackupMonitorSince(prefs);
-      await _schedule();
+      await _schedule(immediate: false);
     }
   }
 
@@ -434,6 +434,9 @@ class MonitoringService {
 
       final next = overview.nextBeforeUtc;
       if (next == null || !next.isAfter(since) || overview.jobs.isEmpty && overview.backups.isEmpty) break;
+      if (beforeUtc != null && !next.isBefore(beforeUtc)) {
+        throw StateError('Non-advancing backup history cursor');
+      }
       beforeUtc = next;
     }
 
@@ -444,7 +447,7 @@ class MonitoringService {
     }
   }
 
-  static Future<void> _schedule() async {
+  static Future<void> _schedule({bool immediate = true}) async {
     await Workmanager().registerPeriodicTask(
       _monitorTaskUniqueName,
       _monitorTaskName,
@@ -453,6 +456,7 @@ class MonitoringService {
       constraints: Constraints(networkType: NetworkType.connected),
       tag: 'odinvault-monitoring',
     );
+    if (!immediate) return;
     await Workmanager().registerOneOffTask(
       _monitorImmediateName, _monitorTaskName,
       existingWorkPolicy: ExistingWorkPolicy.keep,

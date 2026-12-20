@@ -114,7 +114,9 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         if (::shield.isInitialized) shield.removeCallbacks(idle)
-        prompt?.cancel()
+        val pending = prompt
+        prompt = null
+        pending?.cancel()
         super.onDestroy()
     }
 
@@ -123,6 +125,7 @@ class MainActivity : FlutterActivity() {
             reply?.error("unavailable", "قفل دستگاه در دسترس نیست.", null)
             return
         }
+        if (setting == null && !locked) return
         val mode = android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
             android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
         val signal = android.os.CancellationSignal()
@@ -382,6 +385,8 @@ class MainActivity : FlutterActivity() {
         }
         try {
             val flags = (data?.flags ?: 0) and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            val required = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            require((flags and required) == required)
             contentResolver.takePersistableUriPermission(uri, flags)
             preferences.edit().putString("backup_tree", uri.toString()).apply()
             result.success(uri.toString())
