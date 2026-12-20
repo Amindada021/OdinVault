@@ -306,7 +306,8 @@ internal sealed class AgentApiClient : IDisposable
                 "replicating" => "بکاپ آماده است؛ ارسال به پشتیبان",
                 _ => "در حال انجام"
             };
-            progress?.Report(status);
+            progress?.Report(!UiText.IsPersian(UiLayout.CurrentLanguage) && job.Stage == "backup"
+                ? $"Creating backup {job.Percent?.ToString() ?? "…"}%" : UiText.Current(status));
             if (job.Stage == "failed") throw new InvalidOperationException(job.Error);
             if (job.Backup is JsonElement backup)
             {

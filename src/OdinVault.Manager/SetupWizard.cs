@@ -10,15 +10,15 @@ internal sealed class SetupWizard : Form
     private readonly Label heading = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight };
     private readonly Label message = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true };
     private readonly FlowLayoutPanel body = new() { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
-    private readonly Button next = ActionButton("ادامه");
-    private readonly Button back = ActionButton("قبلی");
-    private readonly Button later = ActionButton("بعداً");
+    private readonly Button next = ActionButton(UiText.Setup("next"));
+    private readonly Button back = ActionButton(UiText.Setup("back"));
+    private readonly Button later = ActionButton(UiText.Setup("later"));
     private readonly ComboBox existing = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly ComboBox host = new() { Text = "localhost", RightToLeft = RightToLeft.No };
     private readonly TextBox login = new() { RightToLeft = RightToLeft.No, PlaceholderText = "SQL login" };
     private readonly TextBox password = new() { RightToLeft = RightToLeft.No, UseSystemPasswordChar = true };
-    private readonly CheckBox integrated = new() { Text = "ورود با حساب ویندوز سرویس بکاپ", Checked = true, AutoSize = true };
-    private readonly CheckBox trust = new() { Text = "پیشرفته • اعتماد به گواهی SQL بدون بررسی زنجیره", AutoSize = true };
+    private readonly CheckBox integrated = new() { Text = UiText.Setup("integrated"), Checked = true, AutoSize = true };
+    private readonly CheckBox trust = new() { Text = UiText.Setup("trust"), AutoSize = true };
     private readonly ComboBox names = new() { DropDownStyle = ComboBoxStyle.DropDownList, RightToLeft = RightToLeft.No };
     private readonly TextBox folder = new() { RightToLeft = RightToLeft.No };
     private readonly ScheduleEditor schedule = new() { Height = 190 };
@@ -30,8 +30,8 @@ internal sealed class SetupWizard : Form
     internal static string LocalFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OdinVault", "storage");
     private bool remote;
     private string? testedUrl;
-    private string mobileSummary = "اتصال گوشی تنظیم نشد.";
-    private string backupSummary = "بکاپ جدیدی درخواست نشد.";
+    private string mobileSummary = UiText.Setup("noPhone");
+    private string backupSummary = UiText.Setup("noBackup");
     private int step;
     private bool working;
     private bool ready;
@@ -43,11 +43,13 @@ internal sealed class SetupWizard : Form
     {
         this.api = api;
         this.dark = dark;
-        Text = "OdinVault   •   راه‌اندازی و عیب‌یابی";
+        Text = UiText.Setup("title");
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 10.5f);
-        RightToLeft = RightToLeft.Yes;
+        var rtl = UiText.IsPersian(UiLayout.CurrentLanguage);
+        RightToLeft = rtl ? RightToLeft.Yes : RightToLeft.No;
+        heading.TextAlign = message.TextAlign = rtl ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft;
         ClientSize = new Size(770, 650);
         MinimumSize = new Size(500, 410);
         MinimizeBox = false;
@@ -73,17 +75,26 @@ internal sealed class SetupWizard : Form
         later.Click += (_, _) => Close();
         integrated.CheckedChanged += (_, _) => login.Enabled = password.Enabled = !integrated.Checked;
         login.Enabled = password.Enabled = false;
-        existing.SelectedIndexChanged += (_, _) => next.Text = existing.SelectedIndex > 0 ? "بررسی اتصال" : "اتصال به SQL Server";
+        existing.SelectedIndexChanged += (_, _) => next.Text = existing.SelectedIndex > 0 ? UiText.Setup("check") : UiText.Setup("connect");
         address.TextChanged += (_, _) => testedUrl = null;
         Deactivate += (_, _) => key.UseSystemPasswordChar = true;
         FormClosing += (_, e) =>
         {
-            if (working && step == 2 && e.CloseReason == CloseReason.UserClosing) { Status("لطفاً تا پایان درخواست ثبت صبر کنید."); e.Cancel = true; }
+            if (working && step == 2 && e.CloseReason == CloseReason.UserClosing) { Status(UiText.Setup("busy")); e.Cancel = true; }
             if (working && tested && step == 3 && e.CloseReason == CloseReason.UserClosing)
-                e.Cancel = MessageBox.Show(this, "بستن راهنما بکاپ سرور را لغو نمی‌کند. بعداً تاریخچه را بررسی کنید. خارج می‌شوید؟",
-                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes;
+                e.Cancel = MessageBox.Show(this, UiText.Setup("closing"),
+                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes;
         };
-        FormClosed += (_, _) => { lifetime.Cancel(); password.Clear(); key.Clear(); };
+        FormClosed += (_, _) =>
+        {
+            lifetime.Cancel();
+            password.Clear();
+            key.Clear();
+            // The wizard reuses inputs across pages. Detached controls are not disposed by the form.
+            foreach (var control in new Control[] { existing, host, login, password, integrated, trust,
+                names, folder, schedule, keep, address, key })
+                if (control.Parent == null) control.Dispose();
+        };
         body.SizeChanged += (_, _) => FitFields();
         Shown += async (_, _) =>
         {
@@ -146,7 +157,7 @@ internal sealed class SetupWizard : Form
         if (working) return;
         working = true;
         body.Enabled = back.Enabled = next.Enabled = false;
-        Status("در حال بررسی…");
+        Status(UiText.Setup("checking"));
         try { await action(); }
         catch (Exception ex) when (!lifetime.IsCancellationRequested)
         {
@@ -160,7 +171,7 @@ internal sealed class SetupWizard : Form
             {
                 body.Enabled = next.Enabled = true;
                 back.Enabled = step is 1 or 2 or 3;
-                if (step == 0 && !ready) next.Text = "بررسی دوباره";
+                if (step == 0 && !ready) next.Text = UiText.Setup("retry");
             }
         }
     }
@@ -170,16 +181,16 @@ internal sealed class SetupWizard : Form
         var text = error.Message;
         string tip = error switch
         {
-            System.ComponentModel.Win32Exception { NativeErrorCode: 1223 } => "اجازه شروع سرویس داده نشد. در صورت نیاز از مدیر ویندوز کمک بگیرید.",
-            FileNotFoundException or UnauthorizedAccessException => "دسترسی حساب ویندوز به پوشه و کلید سرویس را بررسی کنید.",
-            OperationCanceledException => "پاسخ به‌موقع نرسید. وضعیت سرویس و اینترنت را بررسی کنید.",
-            HttpRequestException => "سرویس OdinVaultAgent و دسترسی محلی به پورت 5188 را بررسی کنید.",
-            _ when text.Contains("certificate", StringComparison.OrdinalIgnoreCase) => "نام سرور و اعتبار گواهی SQL را بررسی کنید.",
-            _ when text.Contains("login", StringComparison.OrdinalIgnoreCase) => "نام کاربری و رمز یا دسترسی حساب سرویس به SQL را بررسی کنید.",
-            _ when text.Contains("directory", StringComparison.OrdinalIgnoreCase) || text.Contains("denied", StringComparison.OrdinalIgnoreCase) => "پوشه باید برای حساب سرویس SQL و سرویس بکاپ قابل نوشتن باشد.",
-            _ when text.Contains("کلید Agent") => "ابتدا سرویس بکاپ را اجرا و مجوز خواندن کلید را بررسی کنید.",
-            _ when text.Contains("key", StringComparison.OrdinalIgnoreCase) || text.Contains("401") => "کلید مدیریت باید با کلید سرویس همین رایانه برابر باشد.",
-            _ => "از راه‌اندازی و عیب‌یابی، اتصال و دسترسی‌ها را دوباره بررسی کنید."
+            System.ComponentModel.Win32Exception { NativeErrorCode: 1223 } => UiText.Setup("noConsent"),
+            FileNotFoundException or UnauthorizedAccessException => UiText.Setup("access"),
+            OperationCanceledException => UiText.Setup("timeout"),
+            HttpRequestException => UiText.Setup("port"),
+            _ when text.Contains("certificate", StringComparison.OrdinalIgnoreCase) => UiText.Setup("cert"),
+            _ when text.Contains("login", StringComparison.OrdinalIgnoreCase) => UiText.Setup("login"),
+            _ when text.Contains("directory", StringComparison.OrdinalIgnoreCase) || text.Contains("denied", StringComparison.OrdinalIgnoreCase) => UiText.Setup("folderRights"),
+            _ when text.Contains("کلید Agent") => UiText.Setup("keyRead"),
+            _ when text.Contains("key", StringComparison.OrdinalIgnoreCase) || text.Contains("401") => UiText.Setup("keyMatch"),
+            _ => UiText.Setup("guidance")
         };
         return $"{tip}\r\n{text}";
     }
@@ -199,13 +210,13 @@ internal sealed class SetupWizard : Form
         databases = await api.GetDatabasesAsync(limit.Token);
         if (IsDisposed) return;
         existing.Items.Clear();
-        existing.Items.Add("اتصال جدید");
+        existing.Items.Add(UiText.Setup("new"));
         foreach (var item in databases) existing.Items.Add($"{item.Name}   •   {item.Host} / {item.DatabaseName}");
         var index = databases.ToList().FindIndex(x => x.Id == selected?.Id);
         existing.SelectedIndex = index >= 0 ? index + 1 : databases.Count > 0 ? 1 : 0;
         ready = true;
         Render(0);
-        Status($"سرویس پاسخ داد و دسترسی مدیریت تأیید شد. تعداد دیتابیس‌های ثبت‌شده • {databases.Count}");
+        Status(string.Format(UiText.Setup("count"), databases.Count));
     }
 
     private async Task StartAgent()
@@ -218,7 +229,7 @@ internal sealed class SetupWizard : Form
         {
             await process.WaitForExitAsync(lifetime.Token);
             if (process.ExitCode == 1058)
-                throw new InvalidOperationException("سرویس غیرفعال است. نوع شروع OdinVaultAgent را در Services ویندوز بررسی کنید.");
+                throw new InvalidOperationException(UiText.Setup("disabled"));
         }
         for (var i = 0; i < 6; i++)
         {
@@ -241,96 +252,96 @@ internal sealed class SetupWizard : Form
             body.AutoScrollPosition = Point.Empty;
             Status("");
             back.Enabled = !working && page is 1 or 2 or 3;
-            later.Text = page == 5 ? "بستن" : "ادامه در فرصتی دیگر";
-            var titles = new[] { "سرویس بکاپ", "انتخاب سرور", "دیتابیس و محل ذخیره", "اولین بکاپ", "اتصال گوشی • اختیاری", "نتیجه راه‌اندازی" };
-            heading.Text = $"{page + 1} از ۶     {titles[page]}";
+            later.Text = page == 5 ? UiText.Setup("close") : UiText.Setup("finishLater");
+            var titles = new[] { UiText.Setup("service"), UiText.Setup("server"), UiText.Setup("database"), UiText.Setup("backup"), UiText.Setup("phone"), UiText.Setup("summary") };
+            heading.Text = string.Format(UiText.Setup("step"), page + 1, titles[page]);
             switch (page)
             {
                 case 0:
-                    Explain("پنجره مدیریت روی این رایانه اجرا شده است. سرویس بکاپ در پس‌زمینه کار می‌کند، حتی وقتی پنجره مدیریت بسته باشد.");
+                    Explain(UiText.Setup("intro"));
                     using (var service = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\OdinVaultAgent"))
                     {
                         if (service == null)
-                            Explain("سرویس ویندوز پیدا نشد. اگر سرویس جداگانه اجرا نشده، بسته Windows Setup را روی رایانه بکاپ نصب کنید.");
+                            Explain(UiText.Setup("missing"));
                         else if (!ready)
-                            Option("شروع سرویس با تأیید ویندوز", StartAgent);
+                            Option(UiText.Setup("start"), StartAgent);
                     }
-                    if (ready) Explain("برای بررسی تنظیمات فعلی یک دیتابیس را انتخاب کنید یا اتصال جدید بسازید.", existing);
-                    else Explain("اگر سرویس تازه نصب شده است چند ثانیه صبر کنید و «بررسی دوباره» را بزنید. از بخش Services ویندوز نیز می‌توانید OdinVaultAgent را بررسی کنید.");
-                    next.Text = ready ? existing.SelectedIndex > 0 ? "بررسی اتصال" : "اتصال به SQL Server" : "بررسی دوباره";
+                    if (ready) Explain(UiText.Setup("existing"), existing);
+                    else Explain(UiText.Setup("wait"));
+                    next.Text = ready ? existing.SelectedIndex > 0 ? UiText.Setup("check") : UiText.Setup("connect") : UiText.Setup("retry");
                     break;
                 case 1:
-                    Explain("نمونه‌های SQL نصب‌شده روی این رایانه در فهرست آمده‌اند. برای سرور دیگر، نام یا آدرس آن را وارد کنید.", host);
-                    Explain(@"نمونه‌ها • localhost  ،  SERVER\INSTANCE  ،  sql.example.com,1433");
+                    Explain(UiText.Setup("instances"), host);
+                    Explain(UiText.Setup("examples"));
                     body.Controls.Add(integrated);
-                    Explain("حساب سرویس ممکن است با حساب فعلی شما متفاوت باشد. برای ورود با کاربر SQL تیک بالا را بردارید.");
-                    Explain("نام کاربری SQL", login);
-                    Explain("رمز عبور SQL", password);
+                    Explain(UiText.Setup("account"));
+                    Explain(UiText.Setup("user"), login);
+                    Explain(UiText.Setup("password"), password);
                     body.Controls.Add(trust);
-                    Explain("فقط در صورت تأیید مسئول سرور از گزینه پیشرفته استفاده کنید.");
-                    next.Text = "دریافت دیتابیس‌ها";
+                    Explain(UiText.Setup("warning"));
+                    next.Text = UiText.Setup("list");
                     break;
                 case 2:
-                    Explain("یک دیتابیس قابل دسترس را انتخاب کنید. موارد سیستمی و قبلاً ثبت‌شده در این فهرست نیستند.", names);
-                    Explain(@"محل بکاپ • برای سرور دیگر مسیر اشتراکی مانند \\server\backups لازم است.", folder);
-                    Option("انتخاب پوشه", () =>
+                    Explain(UiText.Setup("choose"), names);
+                    Explain(UiText.Setup("path"), folder);
+                    Option(UiText.Setup("browse"), () =>
                     {
-                        using var picker = new FolderBrowserDialog { Description = "پوشه مشترک بین SQL و سرویس بکاپ" };
+                        using var picker = new FolderBrowserDialog { Description = UiText.Setup("shared") };
                         if (picker.ShowDialog(this) == DialogResult.OK) folder.Text = picker.SelectedPath;
                         Status("");
                         return Task.CompletedTask;
                     });
-                    Explain("تعداد نسخه‌های محلی که نگه داشته می‌شوند", keep);
-                    Explain("زمان‌بندی • زمان‌های روزانه به ساعت تهران هستند. حالت دستی تا درخواست شما بکاپ نمی‌گیرد.", schedule);
-                    next.Text = "ثبت و بررسی اتصال";
+                    Explain(UiText.Setup("copies"), keep);
+                    Explain(UiText.Setup("times"), schedule);
+                    next.Text = UiText.Setup("save");
                     break;
                 case 3:
                     Explain($"{selected!.Name}   •   {selected.Host} / {selected.DatabaseName}");
-                    Explain($"پوشه بکاپ • {selected.Policy?.BackupDirectory}\r\nزمان‌بندی • {ScheduleEditor.FormatCron(selected.Policy?.ScheduleCron)}");
-                    Explain("ثبت اتصال انجام شده است. دسترسی نوشتن پوشه و مجوز بکاپ SQL هنگام اجرای واقعی بررسی می‌شوند.");
-                    if (tested) Option("فعلاً بکاپ نگیر و به اتصال گوشی برو", () => { Render(4); return Task.CompletedTask; });
-                    next.Text = tested ? "گرفتن بکاپ" : "بررسی دوباره اتصال";
+                    Explain(string.Format(UiText.Setup("details"), selected.Policy?.BackupDirectory, ScheduleEditor.FormatCron(selected.Policy?.ScheduleCron)));
+                    Explain(UiText.Setup("registered"));
+                    if (tested) Option(UiText.Setup("skipBackup"), () => { Render(4); return Task.CompletedTask; });
+                    next.Text = tested ? UiText.Setup("run") : UiText.Setup("recheck");
                     break;
                 case 4:
                     try { address.Text = api.GetMobileBaseUrl(); }
                     catch { address.Text = $"http://{Environment.MachineName}:5188"; }
-                    Explain("در برنامه اندروید «افزودن Agent» را بزنید. آدرس این رایانه و کلید زیر را وارد کنید. گوشی باید به این نشانی دسترسی داشته باشد.", address);
-                    Explain("برای ارتباط بیرون شبکه از HTTPS معتبر استفاده کنید. ذخیره این آدرس، پورت سرویس را تغییر نمی‌دهد.");
-                    var choose = ActionButton("انتخاب آدرس شبکه این رایانه");
+                    Explain(UiText.Setup("android"), address);
+                    Explain(UiText.Setup("https"));
+                    var choose = ActionButton(UiText.Setup("ip"));
                     choose.Click += (_, _) => MobileConnectionPage.ChooseNetwork(choose, ip =>
                     {
                         if (!Uri.TryCreate(address.Text, UriKind.Absolute, out var current) ||
                             current.Scheme is not ("http" or "https"))
                         {
-                            Status("ابتدا آدرس را با http یا https و پورت وارد کنید.", true);
+                            Status(UiText.Setup("enterUrl"), true);
                             return;
                         }
                         address.Text = new UriBuilder(current.Scheme, ip, current.Port).Uri.GetLeftPart(UriPartial.Authority);
-                        Status("آدرس شبکه انتخاب شد. برای HTTPS باید آدرس با گواهی مطابقت داشته باشد.");
+                        Status(UiText.Setup("ipSelected"));
                     });
                     body.Controls.Add(choose);
-                    Option("بررسی آدرس از این رایانه", async () =>
+                    Option(UiText.Setup("probe"), async () =>
                     {
                         var url = MobileUrl();
                         var result = await api.TestAgentEndpointAsync(url);
                         testedUrl = result.Success ? url : null;
                         if (IsDisposed) return;
-                        Status(result.Success ? "پاسخ از این رایانه دریافت شد. روی گوشی هم ذخیره اتصال را امتحان کنید." : "آدرس، گواهی و پورت را بررسی کنید. " + result.Message, !result.Success);
+                        Status(result.Success ? UiText.Setup("responded") : UiText.Setup("probeError") + result.Message, !result.Success);
                     });
                     try { key.Text = api.GetApiKey(); }
-                    catch { key.Clear(); Explain("کلید خوانده نشد. مجوز فایل کلید را بررسی کنید یا این مرحله را رد کنید."); }
-                    Explain("کلید مدیریت را فقط روی گوشی مورد اعتماد وارد کنید.", key);
-                    Option("نمایش یا پنهان کردن کلید", () => { key.UseSystemPasswordChar = !key.UseSystemPasswordChar; Status(""); return Task.CompletedTask; });
-                    Option("رد کردن این مرحله", () => { Render(5); return Task.CompletedTask; });
-                    next.Text = "ذخیره آدرس و پایان";
+                    catch { key.Clear(); Explain(UiText.Setup("noKey")); }
+                    Explain(UiText.Setup("trusted"), key);
+                    Option(UiText.Setup("reveal"), () => { key.UseSystemPasswordChar = !key.UseSystemPasswordChar; Status(""); return Task.CompletedTask; });
+                    Option(UiText.Setup("skip"), () => { Render(5); return Task.CompletedTask; });
+                    next.Text = UiText.Setup("savePhone");
                     break;
                 case 5:
                     key.Clear();
-                    Explain($"سرویس بکاپ پاسخ داد. اتصال به {selected!.DatabaseName} بررسی شد.");
+                    Explain(string.Format(UiText.Setup("success"), selected!.DatabaseName));
                     Explain(backupSummary);
                     Explain(mobileSummary);
-                    Explain("برای تغییر مسیر و زمان‌بندی، دیتابیس را انتخاب و ویرایش کنید. نتیجه اجرا و امکان دانلود در صفحه بکاپ‌هاست.");
-                    next.Text = "نمایش تاریخچه";
+                    Explain(UiText.Setup("edit"));
+                    next.Text = UiText.Setup("history");
                     break;
             }
             FitFields();
@@ -349,7 +360,7 @@ internal sealed class SetupWizard : Form
         if (!Uri.TryCreate(address.Text.Trim(), UriKind.Absolute, out var u) ||
             u.Scheme is not ("http" or "https") || u.UserInfo.Length != 0 || u.Query.Length != 0 ||
             u.Fragment.Length != 0 || u.AbsolutePath != "/" || u.IsLoopback)
-            throw new InvalidOperationException("آدرس شبکه این رایانه را بدون مسیر و کلید وارد کنید.");
+            throw new InvalidOperationException(UiText.Setup("invalidUrl"));
         return u.GetLeftPart(UriPartial.Authority);
     }
 
@@ -365,7 +376,7 @@ internal sealed class SetupWizard : Form
                 break;
             case 1:
                 if (host.Text.Trim().Length == 0 || (!integrated.Checked && login.Text.Trim().Length == 0))
-                    throw new InvalidOperationException("نام سرور و اطلاعات ورود را تکمیل کنید.");
+                    throw new InvalidOperationException(UiText.Setup("credentials"));
                 var items = await api.DiscoverDatabasesAsync(new DiscoverSqlServerRequest(host.Text.Trim(), null,
                     integrated.Checked ? null : login.Text.Trim(), integrated.Checked ? null : password.Text, trust.Checked), lifetime.Token);
                 if (IsDisposed) return;
@@ -373,7 +384,7 @@ internal sealed class SetupWizard : Form
                 foreach (var db in items.Where(x => x.CanBackup && !x.IsSystem && !x.IsRegistered)) names.Items.Add(db.Name);
                 if (names.Items.Count == 0)
                 {
-                    Status("سرور پاسخ داد. دیتابیس جدید قابل ثبت پیدا نشد. موارد قبلی را در مرحله اول یا مجوز دسترسی کاربر SQL را بررسی کنید.", true);
+                    Status(UiText.Setup("empty"), true);
                     return;
                 }
                 names.SelectedIndex = 0;
@@ -385,16 +396,16 @@ internal sealed class SetupWizard : Form
                 break;
             case 2:
                 if (!Path.IsPathFullyQualified(folder.Text.Trim()))
-                    throw new InvalidOperationException("مسیر کامل پوشه را وارد کنید.");
+                    throw new InvalidOperationException(UiText.Setup("absolute"));
                 if (remote && !folder.Text.Trim().StartsWith(@"\\", StringComparison.Ordinal))
-                    throw new InvalidOperationException(@"برای سرور دیگر، یک پوشه اشتراکی مانند \\server\backups وارد کنید.");
+                    throw new InvalidOperationException(UiText.Setup("unc"));
                 var name = names.Text;
-                if (MessageBox.Show(this, $"دیتابیس {name} روی {host.Text} با این تنظیمات ثبت شود؟\n{folder.Text}\n{schedule.DisplayText}\nنگهداری {keep.Value} نسخه • بررسی سلامت فعال",
-                    "ثبت دیتابیس", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) { Status(""); return; }
+                if (MessageBox.Show(this, string.Format(UiText.Setup("confirmNew"), name, host.Text, folder.Text, schedule.DisplayText, keep.Value),
+                    UiText.Setup("register"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) { Status(""); return; }
                 selected = await api.CreateDatabaseAsync(new CreateDatabaseRequest(name, host.Text.Trim(), null, name,
                     integrated.Checked ? null : login.Text.Trim(), integrated.Checked ? null : password.Text,
                     trust.Checked, folder.Text.Trim(), (int)keep.Value, true, schedule.ScheduleCron, true), lifetime.Token)
-                    ?? throw new InvalidOperationException("پاسخ ثبت نامشخص است. پیش از تلاش دوباره فهرست دیتابیس‌ها را بررسی کنید.");
+                    ?? throw new InvalidOperationException(UiText.Setup("unknown"));
                 if (IsDisposed) return;
                 password.Clear();
                 databases = databases.Append(selected).ToList();
@@ -404,20 +415,20 @@ internal sealed class SetupWizard : Form
                 break;
             case 3:
                 if (!tested) { await TestSelection(); return; }
-                if (MessageBox.Show(this, $"اکنون بکاپ {selected!.DatabaseName} گرفته شود؟ قواعد نگهداری و ارسال این دیتابیس اجرا می‌شوند.",
-                    "اجرای بکاپ", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) { Status(""); return; }
-                backupSummary = "موفقیت بکاپ تأیید نشد. تاریخچه عملیات را قبل از تلاش دوباره بررسی کنید.";
+                if (MessageBox.Show(this, string.Format(UiText.Setup("confirmBackup"), selected!.DatabaseName),
+                    UiText.Setup("confirm"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) { Status(""); return; }
+                backupSummary = UiText.Setup("unconfirmed");
                 var progress = new Progress<string>(text => { if (step == 3 && working) Status(text); });
                 await api.RunBackupAsync(selected.Id, lifetime.Token, progress);
                 if (IsDisposed) return;
-                backupSummary = "ساخت فایل بکاپ انجام شد. نتیجه بررسی سلامت و ارسال را در تاریخچه ببینید.";
+                backupSummary = UiText.Setup("created");
                 Render(4);
                 break;
             case 4:
                 var url = MobileUrl();
-                if (testedUrl != url) { Status("ابتدا آدرس را بررسی کنید یا این مرحله را رد کنید.", true); return; }
+                if (testedUrl != url) { Status(UiText.Setup("firstCheck"), true); return; }
                 api.SaveMobileBaseUrl(url);
-                mobileSummary = "آدرس گوشی ذخیره شد. اتصال نهایی را روی گوشی تأیید کنید.";
+                mobileSummary = UiText.Setup("saved");
                 Render(5);
                 break;
             case 5:
@@ -430,13 +441,13 @@ internal sealed class SetupWizard : Form
     private async Task TestSelection()
     {
         tested = false;
-        backupSummary = "بکاپ جدیدی درخواست نشد.";
+        backupSummary = UiText.Setup("noBackup");
         Render(3);
-        Status("در حال بررسی اتصال SQL…");
+        Status(UiText.Setup("testing"));
         await api.TestDatabaseAsync(selected!.Id, lifetime.Token);
         if (IsDisposed) return;
         tested = true;
         Render(3);
-        Status("اتصال به دیتابیس برقرار شد.");
+        Status(UiText.Setup("connected"));
     }
 }

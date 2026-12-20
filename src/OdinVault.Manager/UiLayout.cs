@@ -60,8 +60,8 @@ internal static class UiLayout
         void ShowOptions(bool expanded)
         {
             foreach (var option in options) option.Visible = expanded;
-            toggle.Text = expanded ? "بستن گزینه‌های پیشرفته ▴"
-                : options.Any(x => x.Checked) ? "پیشرفته (گزینه فعال) ▾" : "گزینه‌های پیشرفته ▾";
+            toggle.Text = UiText.Current(expanded ? "بستن گزینه‌های پیشرفته ▴"
+                : options.Any(x => x.Checked) ? "پیشرفته (گزینه فعال) ▾" : "گزینه‌های پیشرفته ▾");
         }
         // Existing certificate exceptions must remain visible on entry.
         var open = options.Any(x => x.Checked);
@@ -102,6 +102,8 @@ internal static class UiLayout
             control.RightToLeft = rtl ? RightToLeft.Yes : RightToLeft.No;
         }
 
+        if (translateText && control is TextBox input)
+            input.PlaceholderText = UiText.TranslateLiteral(input.PlaceholderText, language);
         if (control is Form form)
             form.RightToLeftLayout = rtl;
 
@@ -123,6 +125,9 @@ internal static class UiLayout
 
         if (control is DataGridView grid)
         {
+            if (translateText)
+                foreach (DataGridViewColumn column in grid.Columns)
+                    column.HeaderText = UiText.TranslateLiteral(column.HeaderText, language);
             grid.RightToLeft = rtl ? RightToLeft.Yes : RightToLeft.No;
             grid.ColumnHeadersDefaultCellStyle.Alignment = rtl
                 ? DataGridViewContentAlignment.MiddleRight

@@ -499,6 +499,8 @@ internal sealed class MainForm : Form
         }
         finally
         {
+            UiLayout.Apply(_contentHost, _settings.Language);
+            _pageHint.Text = UiText.Current(_pageHint.Text);
             ApplyThemeToContent();
             _contentHost.ResumeLayout();
         }
@@ -546,14 +548,15 @@ internal sealed class MainForm : Form
     {
         var changed = !_knownDatabases.SequenceEqual(databases);
         _knownDatabases = databases;
-        _firstStep.Text = databases.Count == 0 ? "شروع راه‌اندازی" : "راه‌اندازی مجدد";
+        _firstStep.Text = UiText.Current(databases.Count == 0 ? "شروع راه‌اندازی" : "راه‌اندازی مجدد");
         _checkSql.Enabled = !_checkingSql && databases.Any(x => x.IsEnabled);
         if (!changed && databases.Count > 0) return;
         var count = databases.Where(x => x.IsEnabled).Select(x => $"{x.Host}:{x.Port}")
             .Distinct(StringComparer.OrdinalIgnoreCase).Count();
-        _sqlSummary.Text = databases.Count == 0
+        _sqlSummary.Text = UiText.Current(databases.Count == 0
             ? "هنوز دیتابیسی ثبت نشده است. برای اولین بکاپ «شروع راه‌اندازی» را بزنید."
-            : $"{count} سرور فعال در تنظیمات    •    برای بررسی دسترسی SQL، «بررسی اتصال‌ها» را بزنید.";
+            : !UiText.IsPersian(_settings.Language) ? $"{count} configured servers • Choose Check SQL to verify access."
+            : $"{count} سرور فعال در تنظیمات    •    برای بررسی دسترسی SQL، «بررسی اتصال‌ها» را بزنید.");
     }
 
     private async Task CheckSqlAsync()
@@ -568,7 +571,7 @@ internal sealed class MainForm : Form
             foreach (var db in active)
             {
                 if (IsDisposed) return;
-                _sqlSummary.Text = $"بررسی دسترسی به {db.Host} / {db.DatabaseName} …";
+                _sqlSummary.Text = !UiText.IsPersian(_settings.Language) ? $"Checking {db.Host} / {db.DatabaseName} …" : $"بررسی دسترسی به {db.Host} / {db.DatabaseName} …";
                 try
                 {
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -577,7 +580,9 @@ internal sealed class MainForm : Form
                 catch (Exception ex) { failed.Add($"{db.Host} / {db.DatabaseName}   •   {SetupWizard.Guidance(ex)}"); }
             }
             if (IsDisposed || !active.SequenceEqual(_knownDatabases.Where(x => x.IsEnabled))) return;
-            _sqlSummary.Text = $"بررسی SQL در {DateTime.Now:HH:mm}   •   {active.Length - failed.Count} اتصال موفق از {active.Length}   •   {failed.Count} ناموفق";
+            _sqlSummary.Text = !UiText.IsPersian(_settings.Language)
+                ? $"SQL at {DateTime.Now:HH:mm} • {active.Length - failed.Count} of {active.Length} connected • {failed.Count} failed"
+                : $"بررسی SQL در {DateTime.Now:HH:mm}   •   {active.Length - failed.Count} اتصال موفق از {active.Length}   •   {failed.Count} ناموفق";
             if (failed.Count > 0)
                 OdinDialog.Show(this, string.Join("\r\n\r\n", failed), "بررسی اتصال دیتابیس‌ها", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
@@ -591,12 +596,15 @@ internal sealed class MainForm : Form
     private static string TimingText(DashboardResponse dashboard)
     {
         if (dashboard.Timing == null)
-            return "برای مشاهده زمان‌بندی و آخرین موفقیت، سرویس بکاپ ویندوز را به‌روز کنید.";
+            return UiText.Current("برای مشاهده زمان‌بندی و آخرین موفقیت، سرویس بکاپ ویندوز را به‌روز کنید.");
         var timing = dashboard.Timing;
         var last = timing.LastSuccessUtc is DateTime lastUtc
             ? FormatDashboardTime(DateTime.SpecifyKind(lastUtc, DateTimeKind.Utc)) : "ثبت نشده";
         var next = timing.NextScheduledUtc is DateTime nextUtc
             ? FormatDashboardTime(DateTime.SpecifyKind(nextUtc, DateTimeKind.Utc)) : "تنظیم نشده";
+        if (!UiText.IsPersian(UiLayout.CurrentLanguage))
+            return $"Last success   {UiText.Current(last)}   •   Next   {UiText.Current(next)}   (local time)" +
+                (timing.InvalidSchedules > 0 ? $"   •   Invalid schedules: {timing.InvalidSchedules}" : "");
         return $"آخرین بکاپ موفق   {last}     •     نوبت بعدی   {next}    (ساعت این رایانه)" +
                (timing.InvalidSchedules > 0 ? $"    •    {timing.InvalidSchedules} زمان‌بندی نامعتبر" : "");
     }
@@ -832,6 +840,7 @@ internal sealed class MainForm : Form
         var local = utc.Kind == DateTimeKind.Unspecified
             ? DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime()
             : utc.ToLocalTime();
+        if (!UiText.IsPersian(UiLayout.CurrentLanguage)) return local.ToString("MM/dd", System.Globalization.CultureInfo.InvariantCulture);
         var calendar = new System.Globalization.PersianCalendar();
         return $"{calendar.GetMonth(local):00}/{calendar.GetDayOfMonth(local):00}";
     }
@@ -1097,6 +1106,7 @@ internal sealed class MainForm : Form
         var local = utc.Kind == DateTimeKind.Unspecified
             ? DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime()
             : utc.ToLocalTime();
+        if (!UiText.IsPersian(UiLayout.CurrentLanguage)) return local.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
         var calendar = new System.Globalization.PersianCalendar();
         return $"{calendar.GetYear(local):0000}/{calendar.GetMonth(local):00}/{calendar.GetDayOfMonth(local):00} {local:HH:mm}";
     }
@@ -1389,7 +1399,8 @@ internal sealed class MainForm : Form
             .OrderByDescending(x => x.StartedAtUtc)
             .ToList();
 
-        _historyCount.Text = backups.Count == 0 ? "بدون نتیجه" : $"{backups.Count} بکاپ";
+        _historyCount.Text = backups.Count == 0 ? UiText.Current("بدون نتیجه")
+            : UiText.IsPersian(_settings.Language) ? $"{backups.Count} بکاپ" : $"{backups.Count} backups";
         _backupHistoryGrid.Rows.Clear();
         foreach (var backup in backups)
         {
@@ -1412,7 +1423,7 @@ internal sealed class MainForm : Form
             var row = _backupHistoryGrid.Rows[rowIndex];
             row.Tag = backup.Id;
             var reason = DownloadBlock(backup);
-            row.Cells["Download"].Value = reason == null ? "دانلود" : "چرا؟";
+            row.Cells["Download"].Value = UiText.Current(reason == null ? "دانلود" : "چرا؟");
             row.Cells["Download"].ToolTipText = reason ?? "ذخیره فایل بکاپ روی این رایانه";
             if (backup.Status == 3 || backup.VerificationStatus == 3)
                 row.DefaultCellStyle.ForeColor = IsOdinDarkTheme ? Color.FromArgb(252, 165, 165) : Color.FromArgb(155, 55, 55);
@@ -2732,7 +2743,13 @@ internal sealed class MainForm : Form
                 Theme = _settingTheme.SelectedIndex == 1 ? "Dark" : "Light",
                 Language = _settingLanguage.SelectedIndex == 1 ? "en" : "fa"
             };
-            _settingsStore.Save(_settings);
+            try { _settingsStore.Save(_settings); }
+            catch (Exception ex)
+            {
+                _settings = _settingsStore.Load();
+                ShowError(ex);
+                return;
+            }
             ApplyLanguage();
             ApplyTheme();
         };
@@ -2852,7 +2869,13 @@ internal sealed class MainForm : Form
             _settingTheme.SelectedIndex == 1 ? "Dark" : "Light",
             _settingLanguage.SelectedIndex == 1 ? "en" : "fa");
 
-        _settingsStore.Save(_settings);
+        try { _settingsStore.Save(_settings); }
+        catch (Exception ex)
+        {
+            _settings = _settingsStore.Load();
+            ShowError(ex);
+            return;
+        }
         UiLayout.SetLanguage(_settings.Language);
         ApplyLanguage();
         ApplyTheme();
@@ -2949,6 +2972,10 @@ internal sealed class MainForm : Form
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exit);
 
+        menu.Opening += (_, _) =>
+        {
+            foreach (ToolStripItem item in menu.Items) item.Text = UiText.Current(item.Text ?? "");
+        };
         _trayIcon.Text = "OdinVault Manager";
         _trayIcon.Icon = SystemIcons.Shield;
         _trayIcon.ContextMenuStrip = menu;
@@ -3109,8 +3136,8 @@ internal sealed class MainForm : Form
         _contentHost.BackColor = background;
 
         // Preserve the semantic Agent status colors while adapting the badge surface.
-        var offline = _sidebarAgentStatus.Text.Contains("پاسخ نمی‌دهد") || _sidebarAgentStatus.Text.Contains("مشکل");
-        var attention = _sidebarAgentStatus.Text.Contains("بررسی");
+        var offline = _sidebarAgentStatus.Tag is false;
+        var attention = _sidebarAgentStatus.Tag == null;
         _sidebarAgentStatus.ForeColor = offline
             ? (dark ? Color.FromArgb(252, 165, 165) : Color.FromArgb(185, 28, 28))
             : attention
@@ -3324,6 +3351,11 @@ internal sealed class MainForm : Form
         });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("حذف اتصال ردیف جاری…", null, async (_, _) => await DeleteSelectedAsync());
+        menu.Opening += (_, _) =>
+        {
+            menu.RightToLeft = UiText.IsPersian(_settings.Language) ? RightToLeft.Yes : RightToLeft.No;
+            foreach (ToolStripItem item in menu.Items) item.Text = UiText.Current(item.Text ?? "");
+        };
         _moreButton.Disposed += (_, _) => menu.Dispose();
         ConfigureButton(_moreButton, "بیشتر ▾", (_, _) => menu.Show(_moreButton, 0, _moreButton.Height));
         _findDatabase.TextChanged += (_, _) => FilterDatabases();
@@ -3516,11 +3548,11 @@ internal sealed class MainForm : Form
                 var agentHealthy = dashboard.Status.Equals("healthy", StringComparison.OrdinalIgnoreCase);
                 var protectionHealthy = dashboard.ProtectionStatus.Equals("healthy", StringComparison.OrdinalIgnoreCase);
 
-                _agentStatus.Text = agentHealthy
+                _agentStatus.Text = UiText.Current(agentHealthy
                     ? protectionHealthy
                         ? "● سرویس فعال • حفاظت سالم"
                         : "● سرویس فعال • نیاز به بررسی"
-                    : "● سرویس مشکل دارد";
+                    : "● سرویس مشکل دارد");
 
                 _agentStatus.ForeColor = !agentHealthy
                     ? Color.FromArgb(190, 65, 65)
@@ -3528,11 +3560,12 @@ internal sealed class MainForm : Form
                         ? Color.FromArgb(42, 145, 96)
                         : Color.FromArgb(190, 125, 35);
 
-                _sidebarAgentStatus.Text = agentHealthy
+                _sidebarAgentStatus.Tag = !agentHealthy ? (bool?)false : protectionHealthy ? (bool?)true : null;
+                _sidebarAgentStatus.Text = UiText.Current(agentHealthy
                     ? protectionHealthy
                         ? "● سرویس فعال"
                         : "▲ نیاز به بررسی"
-                    : "● سرویس پاسخ نمی‌دهد";
+                    : "● سرویس پاسخ نمی‌دهد");
 
                 _sidebarAgentStatus.ForeColor = !agentHealthy
                     ? Color.FromArgb(185, 28, 28)
@@ -3608,20 +3641,21 @@ internal sealed class MainForm : Form
             FilterDatabases();
             if (IsOdinDarkTheme) { StyleDark(_attentionList); StyleDark(_activityList); }
             _lastRefresh.Text = statsTask.IsCompletedSuccessfully && alertsTask.IsCompletedSuccessfully && overviewsTask.IsCompletedSuccessfully
-                ? $"آخرین بروزرسانی • {DateTime.Now:HH:mm:ss}"
-                : "بعضی بخش‌ها به‌روز نشدند • F5";
+                ? UiText.IsPersian(_settings.Language) ? $"آخرین بروزرسانی • {DateTime.Now:HH:mm:ss}" : $"Updated • {DateTime.Now:HH:mm:ss}"
+                : UiText.Current("بعضی بخش‌ها به‌روز نشدند • F5");
         }
         catch (Exception ex)
         {
             if (IsDisposed) return;
-            _timing.Text = "دریافت وضعیت کامل نشد. اطلاعات قبلی ممکن است قدیمی باشند.";
+            _timing.Text = UiText.Current("دریافت وضعیت کامل نشد. اطلاعات قبلی ممکن است قدیمی باشند.");
             _sqlSummary.Text = SetupWizard.Guidance(ex).Split('\n')[0].Trim();
-            _firstStep.Text = "عیب‌یابی سرویس";
+            _firstStep.Text = UiText.Current("عیب‌یابی سرویس");
             _knownDatabases = [];
             _checkSql.Enabled = false;
-            _agentStatus.Text = "● خطا در دریافت وضعیت";
+            _agentStatus.Text = UiText.Current("● خطا در دریافت وضعیت");
             _agentStatus.ForeColor = Color.FromArgb(190, 65, 65);
-            _sidebarAgentStatus.Text = "● مشکل ارتباط";
+            _sidebarAgentStatus.Tag = false;
+            _sidebarAgentStatus.Text = UiText.Current("● مشکل ارتباط");
             _sidebarAgentStatus.ForeColor = Color.FromArgb(245, 135, 135);
             _trayIcon.Text = "OdinVault • Agent Offline";
 
@@ -4319,7 +4353,7 @@ internal sealed class MainForm : Form
         }
         finally
         {
-            _backupButton.Text = "بکاپ موارد تیک‌خورده";
+            _backupButton.Text = UiText.Current("بکاپ موارد تیک‌خورده");
             SetBusy(false);
         }
     }

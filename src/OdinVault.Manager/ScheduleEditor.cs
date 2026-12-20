@@ -56,10 +56,10 @@ internal sealed class ScheduleEditor : UserControl
         RightToLeft = RightToLeft.Yes;
 
         _mode.Items.AddRange([
-            "دستی",
-            "روزانه یک‌بار",
-            "روزانه چند زمان",
-            "پیشرفته (Cron / UTC)"
+            UiText.Current("دستی"),
+            UiText.Current("روزانه یک‌بار"),
+            UiText.Current("روزانه چند زمان"),
+            UiText.Current("پیشرفته (Cron / UTC)")
         ]);
         _mode.SelectedIndex = 0;
         _mode.SelectedIndexChanged += (_, _) => RefreshModeUi();
@@ -128,7 +128,7 @@ internal sealed class ScheduleEditor : UserControl
     public static string FormatCron(string? cron)
     {
         if (string.IsNullOrWhiteSpace(cron))
-            return "دستی";
+            return UiText.Current("دستی");
 
         if (TryParseDailyUtcTimes(cron, out var utcTimes))
         {
@@ -139,6 +139,8 @@ internal sealed class ScheduleEditor : UserControl
                 .ThenBy(x => x.Minute)
                 .ToArray();
 
+            if (localTimes.Length > 0 && !UiText.IsPersian(UiLayout.CurrentLanguage))
+                return "Daily at " + string.Join(", ", localTimes.Select(FormatTime));
             if (localTimes.Length == 1)
                 return $"هر روز ساعت {FormatTime(localTimes[0])}";
 
@@ -146,7 +148,7 @@ internal sealed class ScheduleEditor : UserControl
                 return $"هر روز: {string.Join("، ", localTimes.Select(FormatTime))}";
         }
 
-        return $"پیشرفته: {cron}";
+        return UiText.IsPersian(UiLayout.CurrentLanguage) ? $"پیشرفته: {cron}" : $"Advanced: {cron}";
     }
 
     private void LoadCron(string? cron)
@@ -167,6 +169,8 @@ internal sealed class ScheduleEditor : UserControl
                 .ThenBy(x => x.Minute)
                 .ToArray();
 
+            if (localTimes.Length > 0 && !UiText.IsPersian(UiLayout.CurrentLanguage))
+                return "Daily at " + string.Join(", ", localTimes.Select(FormatTime));
             if (localTimes.Length == 1)
             {
                 _singleTime.Value = ToPickerValue(localTimes[0]);
@@ -204,7 +208,7 @@ internal sealed class ScheduleEditor : UserControl
     private string BuildDailySchedule(IReadOnlyList<TimeOnly> localTimes)
     {
         if (localTimes.Count == 0)
-            throw new InvalidOperationException("حداقل یک زمان برای بکاپ انتخاب کنید.");
+            throw new InvalidOperationException(UiText.Current("حداقل یک زمان برای بکاپ انتخاب کنید."));
 
         var unique = localTimes
             .Distinct()
@@ -213,7 +217,7 @@ internal sealed class ScheduleEditor : UserControl
             .ToArray();
 
         if (unique.Length != localTimes.Count)
-            throw new InvalidOperationException("زمان‌های تکراری را حذف کنید.");
+            throw new InvalidOperationException(UiText.Current("زمان‌های تکراری را حذف کنید."));
 
         return string.Join(
             ';',
@@ -247,7 +251,7 @@ internal sealed class ScheduleEditor : UserControl
 
         var remove = new Button
         {
-            Text = "حذف",
+            Text = UiText.Current("حذف"),
             AutoSize = true,
             Height = 30,
             Margin = new Padding(6, 1, 0, 0),
@@ -340,7 +344,9 @@ internal sealed class ScheduleEditor : UserControl
         try
         {
             _summary.ForeColor = Color.FromArgb(100, 116, 139);
-            _summary.Text = _mode.SelectedIndex == 3
+            _summary.Text = !UiText.IsPersian(UiLayout.CurrentLanguage)
+                ? FormatCron(ScheduleCron) + (_mode.SelectedIndex == 3 ? " (UTC)" : " (Tehran)")
+                : _mode.SelectedIndex == 3
                 ? $"زمان‌بندی: {FormatCron(ScheduleCron)} — Cron پیشرفته با UTC"
                 : $"زمان‌بندی: {FormatCron(ScheduleCron)} — ساعت تهران";
         }

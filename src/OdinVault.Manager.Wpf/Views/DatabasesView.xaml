@@ -6,7 +6,7 @@
     <DataGrid.Columns>
       <DataGridTemplateColumn Header="★" Width="56">
        <DataGridTemplateColumn.CellTemplate><DataTemplate>
-        <Button Content="{Binding Favorite}" ToolTip="علاقه‌مندی‌ها" Click="Favorite_Click" Padding="4" MinWidth="0"/>
+        <Button Content="{Binding Favorite}" ToolTip="{DynamicResource DatabaseFavoriteTip}" Click="Favorite_Click" Padding="4" MinWidth="0"/>
        </DataTemplate></DataGridTemplateColumn.CellTemplate>
       </DataGridTemplateColumn><DataGridTextColumn Header="{DynamicResource ColName}" Binding="{Binding Name}" Width="1.2*"/><DataGridTextColumn Header="{DynamicResource ColDatabase}" Binding="{Binding DatabaseName}" Width="1.2*"/><DataGridTextColumn Header="{DynamicResource ColServer}" Binding="{Binding Host}" Width="1.3*"/><DataGridTextColumn Header="{DynamicResource ColStatus}" Binding="{Binding State}" Width="100"/><DataGridTextColumn Header="{DynamicResource ColProtection}" Binding="{Binding Protection}" Width="130"/><DataGridTextColumn Header="{DynamicResource ColLastBackup}" Binding="{Binding LastBackup}" Width="160"/><DataGridTextColumn Header="{DynamicResource ColSize}" Binding="{Binding Size}" Width="100"/></DataGrid.Columns>
    </DataGrid>
