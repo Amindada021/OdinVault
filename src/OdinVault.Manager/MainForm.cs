@@ -4200,12 +4200,17 @@ internal sealed class MainForm : Form
         }
     }
 
+    private bool _updating;
+
     private async Task CheckForUpdatesAsync(bool silent)
     {
+        if (_updating || IsDisposed) return;
+        _updating = true;
         _updateButton.Enabled = false;
         try
         {
             var update = await _updates.CheckAsync();
+            if (IsDisposed) return;
 
             if (!update.IsUpdateAvailable)
             {
@@ -4240,11 +4245,13 @@ internal sealed class MainForm : Form
 
             var progress = new Progress<UpdateDownloadProgress>(value =>
             {
+                if (IsDisposed || progressDialog.IsDisposed) return;
                 _updateButton.Text = $"دانلود بروزرسانی {value.Percent}%";
                 progressDialog.Report(value);
             });
 
             var installer = await _updates.DownloadInstallerAsync(update, progress);
+            if (IsDisposed) return;
             progressDialog.MarkCompleted();
 
             OdinDialog.Show(
@@ -4259,11 +4266,12 @@ internal sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            if (!silent)
+            if (!silent && !IsDisposed)
                 ShowError(ex);
         }
         finally
         {
+            _updating = false;
             if (!IsDisposed)
             {
                 _updateButton.Text = "بررسی بروزرسانی";
@@ -4383,7 +4391,7 @@ internal sealed class MainForm : Form
         _testButton.Enabled = !busy;
         _backupButton.Enabled = !busy;
         _detailsButton.Enabled = !busy;
-        _updateButton.Enabled = !busy;
+        _updateButton.Enabled = !busy && !_updating;
     }
 
     private void ShowError(Exception ex)
