@@ -5,7 +5,11 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 class OdinVaultServerStore {
   OdinVaultServerStore({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
+      // Never let a transient Android Keystore error silently erase connections.
+      // Keep the existing namespace and encryption algorithms for installed users.
+      : _storage = storage ?? const FlutterSecureStorage(
+          aOptions: AndroidOptions(resetOnError: false),
+        );
 
   static const _key = 'odinvault_servers_v1';
   final FlutterSecureStorage _storage;
