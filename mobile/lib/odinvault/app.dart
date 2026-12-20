@@ -91,8 +91,10 @@ mixin _QuickAccess<T extends StatefulWidget> on State<T> {
       try {
         if (await _prefs!.setStringList(_group, _stars.toList())) return;
       } catch (_) {}
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('ذخیره علاقه‌مندی‌ها ناموفق بود.')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ذخیره علاقه‌مندی‌ها ناموفق بود.')));
+      }
     },
   );
 
@@ -3626,7 +3628,6 @@ class _ReplicaTargetDialogState extends State<ReplicaTargetDialog> {
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     name.dispose();
     url.dispose();
     key.dispose();

@@ -314,8 +314,10 @@ class _DownloadsPageState extends State<DownloadsPage> with WidgetsBindingObserv
       });
       if (mounted) await refresh();
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('اتصال یا پوشه در دسترس نیست. از صفحه بکاپ دوباره اقدام کنید.')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('اتصال یا پوشه در دسترس نیست. از صفحه بکاپ دوباره اقدام کنید.')));
+      }
     }
   }
 
