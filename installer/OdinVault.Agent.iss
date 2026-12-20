@@ -1,6 +1,6 @@
 ﻿#define MyAppName "OdinVault"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.2.31"
+  #define MyAppVersion "0.3.0"
 #endif
 #define MyAppPublisher "OdinVault"
 #define AgentExeName "OdinVault.Agent.exe"

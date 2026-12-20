@@ -1,7 +1,7 @@
 name: odinvault_mobile
 description: "OdinVault - self-hosted database backup management client."
 publish_to: 'none'
-version: 1.3.3+10
+version: 1.4.0+10
 
 environment:
   sdk: ^3.13.2

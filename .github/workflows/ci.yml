@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, review/daily-improvements ]
   pull_request:
     branches: [ main ]
 
@@ -110,13 +110,44 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Check Android signing configuration
+        id: signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ODINVAULT_ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ODINVAULT_ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ODINVAULT_ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ODINVAULT_ANDROID_STORE_PASSWORD }}
+          EXPECTED: ${{ vars.ODINVAULT_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in ANDROID_KEYSTORE_B64 ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD ANDROID_STORE_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then missing+=("$name"); fi
+          done
+          expected=${EXPECTED//:/}
+          if [[ ! "$expected" =~ ^[a-fA-F0-9]{64}$ ]]; then missing+=("ODINVAULT_ANDROID_CERT_SHA256"); fi
+          if (( ${#missing[@]} )); then
+            echo "::warning::Missing or invalid signing configuration: ${missing[*]}"
+            if [[ "$GITHUB_REF" != "refs/heads/review/daily-improvements" ]]; then exit 1; fi
+            echo "mode=preview" >> "$GITHUB_OUTPUT"
+            echo "Android signing configuration incomplete. Building separate preview ID only." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "Android signing settings present. Certificate verification is still required." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Generate Android platform
         working-directory: mobile
         shell: bash
         run: |
           flutter create --no-pub --platforms=android --org com.odinvault --project-name odinvault_mobile .
           rm -f test/widget_test.dart
-          python3 ../scripts/prepare_android.py
+          if [[ "${{ steps.signing.outputs.mode }}" == "preview" ]]; then
+            python3 ../scripts/prepare_android.py --preview
+          else
+            python3 ../scripts/prepare_android.py
+          fi
 
       - name: Dependencies
         working-directory: mobile
@@ -130,7 +161,13 @@ jobs:
         working-directory: mobile
         run: flutter test
 
+      - name: Build separate preview APK
+        if: steps.signing.outputs.mode == 'preview'
+        working-directory: mobile
+        run: flutter build apk --release
+
       - name: Build Android APK
+        if: steps.signing.outputs.mode == 'release'
         working-directory: mobile
         shell: bash
         env:
@@ -171,7 +208,16 @@ jobs:
           "$APKANALYZER" manifest print mobile/build/app/outputs/flutter-apk/app-release.apk > mobile/release-manifest.xml
           python3 scripts/android_manifest.py validate mobile/release-manifest.xml
 
+      - name: Verify application ID
+        shell: bash
+        run: |
+          actual=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id mobile/build/app/outputs/flutter-apk/app-release.apk)
+          expected=com.odinvault.odinvault_mobile
+          if [[ "${{ steps.signing.outputs.mode }}" == "preview" ]]; then expected="$expected.preview"; fi
+          test "$actual" = "$expected"
+
       - name: Verify release signer
+        if: steps.signing.outputs.mode == 'release'
         shell: bash
         env:
           EXPECTED: ${{ vars.ODINVAULT_ANDROID_CERT_SHA256 }}
@@ -207,18 +253,43 @@ jobs:
         shell: bash
         run: |
           MOBILE_VERSION="${{ steps.versions.outputs.mobile_version }}"
-          cp mobile/build/app/outputs/flutter-apk/app-release.apk "OdinVault-Mobile-v$MOBILE_VERSION.apk"
-          sha256sum "OdinVault-Mobile-v$MOBILE_VERSION.apk" > "OdinVault-Mobile-v$MOBILE_VERSION.apk.sha256"
+          name="OdinVault-Mobile-v$MOBILE_VERSION"
+          if [[ "${{ steps.signing.outputs.mode }}" == "preview" ]]; then name="$name-preview"; fi
+          cp mobile/build/app/outputs/flutter-apk/app-release.apk "$name.apk"
+          sha256sum "$name.apk" > "$name.apk.sha256"
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OdinVault-Mobile-v${{ steps.versions.outputs.mobile_version }}
+          name: OdinVault-Mobile-v${{ steps.versions.outputs.mobile_version }}${{ steps.signing.outputs.mode == 'preview' && '-preview' || '' }}
           path: |
-            OdinVault-Mobile-v${{ steps.versions.outputs.mobile_version }}.apk
-            OdinVault-Mobile-v${{ steps.versions.outputs.mobile_version }}.apk.sha256
+            OdinVault-Mobile-v${{ steps.versions.outputs.mobile_version }}*.apk
+            OdinVault-Mobile-v${{ steps.versions.outputs.mobile_version }}*.apk.sha256
           if-no-files-found: error
           retention-days: 30
+
+  windows-arm64-preview:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/review/daily-improvements'
+    needs: [build]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Package native ARM64
+        shell: pwsh
+        run: ./scripts/package-windows-arm64.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OdinVault-Setup-arm64-preview
+          path: |
+            installer/output/OdinVault-Setup-arm64-v*.exe
+            installer/output/OdinVault-Setup-arm64-v*.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
