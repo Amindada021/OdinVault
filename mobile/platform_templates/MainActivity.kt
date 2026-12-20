@@ -164,6 +164,9 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val updater = AppUpdater(this)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "odinvault/update")
+            .setMethodCallHandler(updater::handle)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "odinvault/files").setMethodCallHandler { call, result ->
             when (call.method) {
                 "lockDelay" -> result.success(if (Build.VERSION.SDK_INT >= 30) delaySeconds else -2)

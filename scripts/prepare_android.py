@@ -44,7 +44,7 @@ else:
 
 gradle.write_text(text, encoding="utf-8")
 kotlin.mkdir(parents=True, exist_ok=True)
-for name in ("MainActivity.kt", "BackupDownloadService.kt"):
+for name in ("MainActivity.kt", "BackupDownloadService.kt", "AppUpdater.kt"):
     shutil.copyfile(template / name, kotlin / name)
 shutil.copytree(template / "res", main / "res", dirs_exist_ok=True)
 process(main / "AndroidManifest.xml", configure=True, preview=args.preview)
