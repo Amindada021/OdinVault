@@ -7,7 +7,7 @@ internal sealed class ReplicaSetupForm : Form
     private readonly AgentApiClient api;
 
     private readonly TextBox name = new() { Width = 380, Text = "سرور پشتیبان" };
-    private readonly TextBox url = new() { Width = 380, PlaceholderText = "http://188.x.x.x:5188", RightToLeft = RightToLeft.No };
+    private readonly TextBox url = new() { Width = 380, PlaceholderText = "https://backup.example.com", RightToLeft = RightToLeft.No };
     private readonly TextBox key = new() { Width = 380, UseSystemPasswordChar = true, RightToLeft = RightToLeft.No };
     private readonly CheckedListBox databases = new() { Width = 680, Height = 220, CheckOnClick = true, DisplayMember = "Name" };
     private readonly ComboBox targets = new() { Width = 380, DropDownStyle = ComboBoxStyle.DropDownList, DisplayMember = "Name" };
@@ -32,7 +32,7 @@ internal sealed class ReplicaSetupForm : Form
     {
         this.api = api;
 
-        Text = "مدیریت مقصدهای Replica";
+        Text = "مدیریت مقصدهای نسخه دوم";
         Size = new Size(900, 760);
         MinimumSize = new Size(800, 680);
         StartPosition = FormStartPosition.CenterParent;
@@ -82,7 +82,7 @@ internal sealed class ReplicaSetupForm : Form
             Margin = new Padding(3, 8, 3, 4)
         });
 
-        Label("برای مقصد جدید، آدرس Agent و کلید همان سرور را وارد کن. قبل از ذخیره می‌توانی اتصال را مستقل تست کنی.");
+        Label("برای مقصد جدید، آدرس Agent و کلید همان سرور را وارد کنید. قبل از ذخیره، اتصال را بررسی کنید.");
 
         Label("مقصد انتخاب‌شده");
         form.Controls.Add(targets);
@@ -98,7 +98,7 @@ internal sealed class ReplicaSetupForm : Form
 
         form.Controls.Add(new Label
         {
-            Text = "برای مقصد ذخیره‌شده، اگر نمی‌خواهی کلید عوض شود فیلد کلید را خالی بگذار.",
+            Text = "برای مقصد ذخیره‌شده، برای حفظ کلید قبلی، فیلد کلید را خالی بگذارید.",
             AutoSize = true,
             ForeColor = Color.DimGray
         });
@@ -214,7 +214,7 @@ internal sealed class ReplicaSetupForm : Form
 
         form.Controls.Add(new Label
         {
-            Text = "هر دیتابیس می‌تواند همزمان به چند مقصد Replica وصل باشد.",
+            Text = "هر دیتابیس می‌تواند همزمان به چند مقصد ارسال وصل باشد.",
             AutoSize = true,
             ForeColor = Color.DimGray
         });
@@ -359,6 +359,9 @@ internal sealed class ReplicaSetupForm : Form
                 ex.Message.Contains("history", StringComparison.OrdinalIgnoreCase) ||
                 ex.Message.Contains("تاریخچه", StringComparison.OrdinalIgnoreCase))
             {
+                if (!OdinDialog.Confirm(this, $"این مقصد تاریخچه دارد و حذف نشد. ارسال به «{target.Name}» غیرفعال شود؟"))
+                    return;
+
                 await api.SendAsync<JsonElement>(
                     HttpMethod.Put,
                     $"api/storage-targets/{target.Id}",

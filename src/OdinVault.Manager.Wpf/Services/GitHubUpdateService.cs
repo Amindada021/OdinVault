@@ -49,15 +49,20 @@ internal sealed class GitHubUpdateService : IDisposable
         if (!TryParseVersion(release.TagName, out var latestVersion))
             throw new InvalidOperationException($"نسخه Release نامعتبر است: {release.TagName}");
 
+        var nativeArm = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture ==
+            System.Runtime.InteropServices.Architecture.Arm64;
+        var prefix = nativeArm ? "OdinVault-Setup-arm64-v" : "OdinVault-Setup-v";
         var installer = release.Assets?
             .FirstOrDefault(x =>
-                x.Name.StartsWith("OdinVault-Setup-v", StringComparison.OrdinalIgnoreCase) &&
-                x.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+                string.Equals(x.Name, $"{prefix}{latestVersion}.exe", StringComparison.OrdinalIgnoreCase));
 
         var checksum = release.Assets?
             .FirstOrDefault(x =>
                 installer is not null &&
                 string.Equals(x.Name, installer.Name + ".sha256", StringComparison.OrdinalIgnoreCase));
+
+        if (nativeArm && (installer is null || checksum is null) && latestVersion > GetCurrentVersion())
+            throw new InvalidOperationException("نصب‌کننده ARM64 و هش آن برای این نسخه منتشر نشده‌اند.");
 
         var currentVersion = GetCurrentVersion();
 
@@ -85,9 +90,8 @@ internal sealed class GitHubUpdateService : IDisposable
         var directory = Path.Combine(Path.GetTempPath(), "OdinVault", "Updates");
         Directory.CreateDirectory(directory);
 
-        var safeTag = string.Concat(update.TagName.Select(ch =>
-            Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
-        var destination = Path.Combine(directory, $"OdinVault-Setup-{safeTag}.exe");
+        var destination = Path.Combine(directory, $"OdinVault-{update.LatestVersion}-{Guid.NewGuid():N}.exe");
+        var pending = destination + ".part";
 
         var expectedHashText = await _httpClient.GetStringAsync(update.ChecksumDownloadUrl, cancellationToken);
         var expectedHash = expectedHashText
@@ -106,44 +110,53 @@ internal sealed class GitHubUpdateService : IDisposable
         var total = response.Content.Headers.ContentLength;
         await using var input = await response.Content.ReadAsStreamAsync(cancellationToken);
         await using var output = new FileStream(
-            destination,
-            FileMode.Create,
+            pending,
+            FileMode.CreateNew,
             FileAccess.Write,
             FileShare.None,
             1024 * 128,
             useAsync: true);
 
-        var buffer = new byte[1024 * 128];
-        long readTotal = 0;
-        while (true)
+        try
         {
-            var read = await input.ReadAsync(buffer, cancellationToken);
-            if (read == 0)
-                break;
+            var buffer = new byte[1024 * 128];
+            long readTotal = 0;
+            while (true)
+            {
+                var read = await input.ReadAsync(buffer, cancellationToken);
+                if (read == 0)
+                    break;
 
-            await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-            readTotal += read;
+                await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                readTotal += read;
 
-            var percent = total is > 0
-                ? (int)Math.Clamp(readTotal * 100 / total.Value, 0, 100)
-                : 0;
-            progress?.Report(new UpdateDownloadProgress(
-                percent,
-                readTotal,
-                total));
+                var percent = total is > 0
+                    ? (int)Math.Clamp(readTotal * 100 / total.Value, 0, 100)
+                    : 0;
+                progress?.Report(new UpdateDownloadProgress(
+                    percent,
+                    readTotal,
+                    total));
+            }
+
+            await output.FlushAsync(cancellationToken);
+            output.Close();
+
+            var actualHash = await CalculateSha256Async(pending, cancellationToken);
+            if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    "اعتبار فایل بروزرسانی تأیید نشد. SHA256 فایل دانلودشده با مقدار منتشرشده در GitHub برابر نیست.");
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(pending, destination);
         }
-
-        await output.FlushAsync(cancellationToken);
-        output.Close();
-
-        var actualHash = await CalculateSha256Async(destination, cancellationToken);
-        if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+        finally
         {
-            try { File.Delete(destination); } catch { }
-            throw new InvalidOperationException(
-                "اعتبار فایل بروزرسانی تأیید نشد. SHA256 فایل دانلودشده با مقدار منتشرشده در GitHub برابر نیست.");
+            output.Close();
+            try { File.Delete(pending); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
-
         return destination;
     }
 

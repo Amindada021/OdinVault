@@ -46,7 +46,8 @@ builder.Services.AddSingleton(new ReplicaSettings(dataDirectory, replicaDirector
 builder.Services.AddSingleton(googleDriveOptions);
 builder.Services.AddSingleton<GoogleDriveOAuthService>();
 builder.Services.AddSingleton<GoogleDrivePairingStateStore>();
-builder.Services.AddHttpClient("OdinVaultReplica", client => client.Timeout = Timeout.InfiniteTimeSpan);
+builder.Services.AddHttpClient("OdinVaultReplica", client => client.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddOpenApi();
 builder.Services.AddDbContext<OdinVaultDbContext>(options =>
     options.UseSqlite($"Data Source={Path.Combine(dataDirectory, "odinvault.db")}"));
@@ -458,13 +459,37 @@ app.MapGet("/api/databases/{id:guid}/backups", async (Guid id, int? take, OdinVa
     return Results.Ok(records);
 });
 
-app.MapGet("/api/backups/{id:guid}/download", async (Guid id, OdinVaultDbContext db, CancellationToken ct) =>
+app.MapGet("/api/backups/{id:guid}/download", async (Guid id, OdinVaultDbContext db, HttpContext context, CancellationToken ct) =>
 {
     var record = await db.BackupRecords.FirstOrDefaultAsync(x => x.Id == id, ct);
     if (record is null)
         return Results.NotFound(new { message = "Backup was not found." });
     if (record.Status != BackupStatus.Succeeded || string.IsNullOrWhiteSpace(record.FilePath) || !File.Exists(record.FilePath))
         return Results.NotFound(new { message = "Backup file is not available on this agent." });
+    if (!record.LocalFileAvailable || record.VerificationStatus is VerificationStatus.Pending or VerificationStatus.Failed)
+        return Results.Conflict(new { message = "Backup is unavailable or has not passed verification." });
+    context.Response.Headers.CacheControl = "private, no-store";
+    // Older clients keep the existing zero-extra-read path. Hash and serve the same
+    // open handle so retention or replacement cannot switch files between the two.
+    if (context.Request.Headers["X-OdinVault-Want-SHA256"].ToString() == "1")
+    {
+        var stream = new FileStream(record.FilePath, FileMode.Open, FileAccess.Read,
+            FileShare.Read, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        try
+        {
+            var digest = await System.Security.Cryptography.SHA256.HashDataAsync(stream, ct);
+            stream.Position = 0;
+            context.Response.Headers["X-OdinVault-SHA256"] = Convert.ToHexString(digest);
+            return Results.File(stream, "application/octet-stream", record.FileName,
+                lastModified: File.GetLastWriteTimeUtc(record.FilePath), enableRangeProcessing: true);
+        }
+        catch
+        {
+            await stream.DisposeAsync();
+            throw;
+        }
+    }
+
     return Results.File(record.FilePath, "application/octet-stream", record.FileName, enableRangeProcessing: true);
 });
 

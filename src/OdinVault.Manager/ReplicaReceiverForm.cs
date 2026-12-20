@@ -19,7 +19,7 @@ internal sealed class ReplicaReceiverForm : Form
     public ReplicaReceiverForm(AgentApiClient api)
     {
         this.api = api;
-        Text = "محل دریافت Replica روی این سرور";
+        Text = "دریافت نسخه دوم روی این سرور";
         Size = new Size(860, 650);
         MinimumSize = new Size(760, 560);
         StartPosition = FormStartPosition.CenterParent;
@@ -48,7 +48,7 @@ internal sealed class ReplicaReceiverForm : Form
 
         settings.Controls.Add(new Label
         {
-            Text = "این تنظیم فقط روی سروری انجام می‌شود که قرار است بکاپ‌ها را دریافت کند. مثلاً اگر ۱۸۸ مقصد است، این صفحه را روی خود ۱۸۸ باز کنید.",
+            Text = "این تنظیم فقط روی سروری انجام می‌شود که قرار است بکاپ‌ها را دریافت کند. برای ارسال بکاپ از این رایانه، از بخش مقصدهای نسخه دوم استفاده کنید.",
             AutoSize = true,
             MaximumSize = new Size(700, 0)
         });

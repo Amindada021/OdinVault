@@ -24,22 +24,21 @@ internal sealed class ManagerSettingsStore
         var directory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "OdinVault");
-        Directory.CreateDirectory(directory);
         path = Path.Combine(directory, "manager-settings.json");
+    }
+
+    private ManagerSettings Read()
+    {
+        if (!File.Exists(path)) return new ManagerSettings();
+        var value = JsonSerializer.Deserialize<ManagerSettings>(File.ReadAllText(path), JsonOptions)
+            ?? throw new JsonException("Invalid manager settings.");
+        return value with { Theme = value.Theme ?? "Light", Language = value.Language ?? "fa" };
     }
 
     public ManagerSettings Load()
     {
-        try
-        {
-            if (!File.Exists(path))
-                return new ManagerSettings();
-
-            var json = File.ReadAllText(path);
-            return JsonSerializer.Deserialize<ManagerSettings>(json, JsonOptions)
-                   ?? new ManagerSettings();
-        }
-        catch
+        try { return Read(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             return new ManagerSettings();
         }
@@ -47,6 +46,15 @@ internal sealed class ManagerSettingsStore
 
     public void Save(ManagerSettings settings)
     {
+        // Never replace an unreadable settings file with fallback defaults.
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        try { _ = Read(); }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException(settings.Language == "en"
+                ? $"Check the existing settings file before saving. It was not overwritten. {path}"
+                : $"فایل تنظیمات خوانده نشد و بازنویسی نشد. آن را بررسی کنید. {path}", ex);
+        }
         var normalizedTheme = settings.Theme.Equals("Dark", StringComparison.OrdinalIgnoreCase)
             ? "Dark"
             : "Light";
@@ -60,8 +68,15 @@ internal sealed class ManagerSettingsStore
             Theme = normalizedTheme,
             Language = normalizedLanguage
         };
-        var tempPath = path + ".tmp";
-        File.WriteAllText(tempPath, JsonSerializer.Serialize(normalized, JsonOptions));
-        File.Move(tempPath, path, overwrite: true);
+        var tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(tempPath, JsonSerializer.Serialize(normalized, JsonOptions));
+            File.Move(tempPath, path, overwrite: true);
+        }
+        finally
+        {
+            try { File.Delete(tempPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
     }
 }

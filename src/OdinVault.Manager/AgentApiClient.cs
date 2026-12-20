@@ -16,13 +16,13 @@ internal sealed class AgentApiClient : IDisposable
 
     public AgentApiClient()
     {
-        _httpClient = new HttpClient
+        _httpClient = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             BaseAddress = new Uri("http://127.0.0.1:5188/"),
             Timeout = TimeSpan.FromSeconds(30)
         };
 
-        _longRunningHttpClient = new HttpClient
+        _longRunningHttpClient = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             BaseAddress = _httpClient.BaseAddress,
             Timeout = Timeout.InfiniteTimeSpan
@@ -53,7 +53,7 @@ internal sealed class AgentApiClient : IDisposable
 
     public async Task<DashboardResponse?> GetDashboardAsync(CancellationToken cancellationToken = default)
     {
-        using var request = CreateAuthorizedRequest(HttpMethod.Get, "api/dashboard");
+        using var request = CreateAuthorizedRequest(HttpMethod.Get, "api/dashboard?includeTiming=true");
         using var response = await _httpClient.SendAsync(request, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<DashboardResponse>(JsonOptions, cancellationToken);
@@ -306,9 +306,17 @@ internal sealed class AgentApiClient : IDisposable
                 "replicating" => "بکاپ آماده است؛ ارسال به پشتیبان",
                 _ => "در حال انجام"
             };
-            progress?.Report(status);
-            if (job.Backup is not null) return;
+            progress?.Report(!UiText.IsPersian(UiLayout.CurrentLanguage) && job.Stage == "backup"
+                ? $"Creating backup {job.Percent?.ToString() ?? "…"}%" : UiText.Current(status));
             if (job.Stage == "failed") throw new InvalidOperationException(job.Error);
+            if (job.Backup is JsonElement backup)
+            {
+                if (backup.TryGetProperty("verificationStatus", out var check) && check.TryGetInt32(out var statusCode)
+                    && statusCode is 1 or 3)
+                    throw new InvalidOperationException("سلامت فایل بکاپ تأیید نشده است. تاریخچه را بررسی کنید.");
+                return;
+            }
+            if (job.Stage == "complete") throw new InvalidOperationException("فایل بکاپ در دسترس نیست. تاریخچه را بررسی کنید.");
             await Task.Delay(1500, cancellationToken);
             job = await SendAsync<BackupJobResponse>(HttpMethod.Get, $"api/backup-jobs/{job.Id}", null, cancellationToken);
         }
@@ -357,6 +365,14 @@ internal sealed class AgentApiClient : IDisposable
         if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
             throw new InvalidOperationException("آدرس اتصال موبایل باید یک URL معتبر HTTP یا HTTPS باشد.");
+
+        var managedUrl = Environment.GetEnvironmentVariable("ODINVAULT_MOBILE_BASE_URL");
+        if (!string.IsNullOrWhiteSpace(managedUrl))
+        {
+            if (string.Equals(managedUrl.Trim().TrimEnd('/'), value.Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                return;
+            throw new InvalidOperationException("آدرس گوشی از تنظیم ویندوز ODINVAULT_MOBILE_BASE_URL خوانده می‌شود. برای تغییر، از مدیر رایانه کمک بگیرید.");
+        }
 
         var directory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
@@ -410,14 +426,13 @@ internal sealed class AgentApiClient : IDisposable
             throw new InvalidOperationException("آدرس Agent معتبر نیست.");
         }
 
-        using var client = new HttpClient
+        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             BaseAddress = new Uri(uri.GetLeftPart(UriPartial.Authority).TrimEnd('/') + "/"),
             Timeout = TimeSpan.FromSeconds(8)
         };
 
         using var request = new HttpRequestMessage(HttpMethod.Get, "api/health");
-        request.Headers.TryAddWithoutValidation("X-OdinVault-Key", LoadApiKey());
 
         try
         {
@@ -432,6 +447,9 @@ internal sealed class AgentApiClient : IDisposable
             var health = await response.Content.ReadFromJsonAsync<HealthResponse>(
                 JsonOptions,
                 cancellationToken);
+
+            if (!string.Equals(health?.Service, "OdinVault.Agent", StringComparison.OrdinalIgnoreCase))
+                return new AgentEndpointProbeResult(false, "پاسخ مربوط به سرویس OdinVault نیست. آدرس و پورت را بررسی کنید.");
 
             return new AgentEndpointProbeResult(
                 health?.Status?.Equals("healthy", StringComparison.OrdinalIgnoreCase) == true,
@@ -472,6 +490,9 @@ internal sealed class AgentApiClient : IDisposable
         request.Headers.Add("X-OdinVault-Key", apiKey);
         return request;
     }
+
+    public Task DownloadBackupAsync(Guid id, long? size) =>
+        OdinVault.WindowsShared.BackupDownload.SaveAsync(_longRunningHttpClient, LoadApiKey, id, size, !UiText.IsPersian(UiLayout.CurrentLanguage));
 
     private static string LoadApiKey()
     {
@@ -562,7 +583,10 @@ internal sealed record DashboardResponse(
     int FailedJobsLast24Hours,
     long? StorageFreeBytes,
     IReadOnlyList<DashboardAttentionResponse> Attention,
-    IReadOnlyList<DashboardActivityResponse> RecentActivity);
+    IReadOnlyList<DashboardActivityResponse> RecentActivity,
+    DashboardTiming? Timing = null);
+
+internal sealed record DashboardTiming(DateTime? LastSuccessUtc, DateTime? NextScheduledUtc, int InvalidSchedules);
 
 internal sealed record DashboardAttentionResponse(
     string Severity,

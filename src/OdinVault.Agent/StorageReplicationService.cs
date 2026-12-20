@@ -23,7 +23,7 @@ public sealed class StorageReplicationService(
 
     public async Task ReplicateAsync(BackupRecord backup, CancellationToken cancellationToken = default)
     {
-        if (backup.Status != BackupStatus.Succeeded || string.IsNullOrWhiteSpace(backup.FilePath) || !File.Exists(backup.FilePath))
+        if (backup.Status != BackupStatus.Succeeded || backup.VerificationStatus is VerificationStatus.Pending or VerificationStatus.Failed || string.IsNullOrWhiteSpace(backup.FilePath) || !File.Exists(backup.FilePath))
             return;
 
         var targetIds = await db.DatabaseStorageTargets

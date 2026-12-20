@@ -1,3 +1,4 @@
+using OdinVault.WindowsShared;
 namespace OdinVault.Manager;
 
 internal sealed class MainForm : Form
@@ -11,24 +12,24 @@ internal sealed class MainForm : Form
     private readonly HashSet<string> _knownUnreadAlertKeys = new(StringComparer.Ordinal);
     private bool _alertSnapshotInitialized;
     private bool _refreshAllInProgress;
+    private bool _wizardOpen;
     private bool _allowExit;
     private readonly Label _agentStatus = new();
     private readonly Label _lastRefresh = new();
     private readonly Label _sidebarAgentStatus = new();
     private readonly DataGridView _grid = new();
     private readonly Button _refreshButton = new();
-    private readonly Button _addButton = new();
+    private readonly Button _moreButton = new();
+    private readonly TextBox _findDatabase = new() { Width = 235, PlaceholderText = "نام، سرور یا دیتابیس (Ctrl+F)", AccessibleName = "جست‌وجوی دیتابیس" };
     private readonly Button _discoverButton = new();
     private readonly Button _editButton = new();
-    private readonly Button _deleteButton = new();
     private readonly Button _testButton = new();
     private readonly Button _backupButton = new();
     private readonly Button _detailsButton = new();
-    private readonly Button _mobileConnectionButton = new();
     private readonly Button _updateButton = new();
     private readonly Panel _contentHost = new();
     private readonly Label _pageTitle = new();
-    private readonly Dictionary<string, ReaLTaiizor.Controls.HopeButton> _navigationButtons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Button> _navigationButtons = new(StringComparer.Ordinal);
     private readonly Label _protectedValue = new();
     private readonly Label _failedValue = new();
     private readonly Label _activeJobsValue = new();
@@ -57,7 +58,6 @@ internal sealed class MainForm : Form
     private readonly CheckBox _settingAutoUpdate = new();
     private readonly ComboBox _settingTheme = new();
     private readonly ComboBox _settingLanguage = new();
-    private FlowLayoutPanel? _navigationHost;
     private string _currentPageKey = "dashboard";
     private readonly TextBox _settingMobileUrl = new();
     private readonly Label _settingVersion = new();
@@ -83,6 +83,8 @@ internal sealed class MainForm : Form
     private readonly DataGridView _backupHistoryGrid = new();
     private readonly ComboBox _backupDatabaseFilter = new();
     private readonly ComboBox _backupStatusFilter = new();
+    private readonly CheckBox _downloadable = new() { Text = "فقط قابل دانلود", AutoSize = true, Padding = new Padding(3) };
+    private readonly Label _historyCount = new() { AutoSize = true, Padding = new Padding(3) };
     private BackupOverviewResponse? _backupOverview;
 
     internal bool IsOdinDarkTheme =>
@@ -100,24 +102,73 @@ internal sealed class MainForm : Form
         MaximizeBox = true;
         MinimizeBox = true;
         AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new Size(1180, 760);
+        MinimumSize = new Size(640, 440);
         Size = new Size(1440, 900);
         Font = new Font("Segoe UI", 10F);
         ApplyFormDirection();
 
         BuildUi();
         ApplyLanguage();
+        Deactivate += (_, _) => _mobilePage?.HideApiKey();
+        KeyPreview = true;
+        KeyDown += async (_, e) =>
+        {
+            if (e.KeyData == (Keys.Control | Keys.F) && _currentPageKey is "dashboard" or "databases")
+            {
+                e.SuppressKeyPress = true;
+                if (_currentPageKey != "databases" || _currentDetailsDatabaseId != null) ShowPage("databases");
+                _findDatabase.Focus();
+                _findDatabase.SelectAll();
+                return;
+            }
+            if (e.KeyData == Keys.Escape && _findDatabase.Focused)
+            {
+                e.SuppressKeyPress = true;
+                _findDatabase.Clear();
+                return;
+            }
+            if (e.KeyData == Keys.F1)
+            {
+                e.SuppressKeyPress = true;
+                ShowPage("help");
+                return;
+            }
+            if (e.KeyData != Keys.F5 || !_refreshButton.Enabled) return;
+            e.SuppressKeyPress = true;
+            switch (_currentPageKey)
+            {
+                case "backups": await RefreshBackupsPageAsync(); break;
+                case "storage": await RefreshStoragePageAsync(); break;
+                case "alerts": await RefreshAlertsPageAsync(); break;
+                case "reports": await RefreshReportsPageAsync(); break;
+                case "databases" when _currentDetailsDatabaseId is Guid id: await ShowDatabaseDetailsAsync(id); break;
+                default: await RefreshAllAsync(); break;
+            }
+        };
+
         ConfigureTray();
         ApplyTheme();
 
-        _statusTimer.Tick += async (_, _) => await RefreshAllAsync(showErrors: false);
-        _statusTimer.Start();
+        _statusTimer.Tick += async (_, _) => { if (_refreshButton.Enabled && Enabled) await RefreshAllAsync(showErrors: false); };
 
         Shown += async (_, _) =>
         {
-            await RefreshAllAsync();
+            bool needsSetup;
+            try
+            {
+                using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                needsSetup = (await _api.GetDatabasesAsync(startup.Token)).Count == 0;
+            }
+            catch { needsSetup = true; }
+            if (IsDisposed) return;
+            if (needsSetup && !_settings.StartMinimizedToTray)
+                await ShowSetupAsync();
+            else
+                await RefreshAllAsync(showErrors: false);
+            if (IsDisposed) return;
+            _statusTimer.Start();
 
-            if (_settings.CheckForUpdatesOnStart)
+            if (!needsSetup && _settings.CheckForUpdatesOnStart)
                 await CheckForUpdatesAsync(silent: true);
 
             if (_settings.StartMinimizedToTray)
@@ -141,239 +192,232 @@ internal sealed class MainForm : Form
             _statusTimer.Dispose();
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
+            _compactMenu.Dispose();
             _api.Dispose();
             _updates.Dispose();
         };
     }
 
+    private async Task ShowSetupAsync()
+    {
+        if (_wizardOpen || IsDisposed) return;
+        _wizardOpen = true;
+        var restart = _statusTimer.Enabled;
+        _statusTimer.Stop();
+        try
+        {
+            using var wizard = new SetupWizard(_api, IsOdinDarkTheme);
+            wizard.ShowDialog(this);
+            if (IsDisposed) return;
+            if (wizard.OpenHistory) ShowPage("backups");
+            else if (_currentPageKey == "settings") LoadSettingsIntoControls();
+            await RefreshAllAsync(showErrors: false);
+        }
+        finally
+        {
+            _wizardOpen = false;
+            if (restart && !IsDisposed) _statusTimer.Start();
+        }
+    }
+
+    internal static void StyleDark(Control control) =>
+        ApplyThemeRecursive(control, true, Color.FromArgb(15, 23, 42), Color.FromArgb(30, 41, 59),
+            Color.FromArgb(241, 245, 249), Color.FromArgb(190, 202, 220), Color.FromArgb(71, 85, 105));
+
+    private readonly Label _pageHint = new() { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight };
+    private readonly Button _menu = new() { Text = "☰   فهرست", Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat };
+    private readonly ContextMenuStrip _compactMenu = new();
+    private Control? _guidePage;
+    private readonly Panel _viewport = new() { Dock = DockStyle.Fill, AutoScroll = true, RightToLeft = RightToLeft.No };
+    private readonly Dictionary<string, string> _icons = new()
+    {
+        ["dashboard"] = "⌂", ["databases"] = "▤", ["backups"] = "↓", ["restore"] = "↶",
+        ["alerts"] = "⚠", ["reports"] = "▥", ["storage"] = "◫", ["mobile"] = "▯",
+        ["settings"] = "⚙", ["help"] = "?", ["about"] = "ⓘ"
+    };
+
     private void BuildUi()
     {
-        BackColor = Color.FromArgb(246, 248, 252);
-
         var shell = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 3,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty,
-            BackColor = Color.FromArgb(246, 248, 252)
+            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Tag = "shell",
+            Margin = Padding.Empty, Padding = Padding.Empty, BackColor = Color.FromArgb(246, 248, 252)
         };
-        shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
-        shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 92));
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 218));
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 100));
         shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         Controls.Add(shell);
-
-        shell.Controls.Add(BuildTopNavigation(), 0, 0);
+        var rail = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Color.White,
+            Margin = Padding.Empty, Padding = new Padding(12, 6, 12, 14)
+        };
+        rail.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
+        rail.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        rail.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        shell.Controls.Add(rail, 0, 0);
+        shell.SetRowSpan(rail, 2);
+        rail.Controls.Add(new Label
+        {
+            Text = "OdinVault", Font = new Font(Font.FontFamily, 19, FontStyle.Bold),
+            ForeColor = Color.FromArgb(37, 99, 235), TextAlign = ContentAlignment.MiddleCenter, Dock = DockStyle.Fill
+        }, 0, 0);
+        var navigation = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+            AutoScroll = true, Margin = Padding.Empty, BackColor = Color.White
+        };
+        rail.Controls.Add(navigation, 0, 1);
+        foreach (var key in _icons.Keys)
+        {
+            var button = new Button
+            {
+                Height = 44, Width = 165, TextAlign = ContentAlignment.MiddleRight,
+                FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Padding = new Padding(6, 0, 6, 0),
+                Margin = new Padding(2, key is "alerts" or "storage" or "settings" ? 16 : 2, 2, 2),
+                Font = new Font("Segoe UI", 10f, FontStyle.Bold)
+            };
+            button.FlatAppearance.BorderSize = 0;
+            button.Click += (_, _) => ShowPage(key);
+            _navigationButtons.Add(key, button);
+            navigation.Controls.Add(button);
+            _compactMenu.Items.Add(key, null, (_, _) => ShowPage(key)).Name = key;
+        }
+        navigation.SizeChanged += (_, _) =>
+        {
+            foreach (var button in _navigationButtons.Values)
+                button.Width = Math.Max(90, navigation.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 8);
+        };
+        _sidebarAgentStatus.Dock = DockStyle.Fill;
+        _sidebarAgentStatus.Text = "در حال بررسی سرویس";
+        _sidebarAgentStatus.TextAlign = ContentAlignment.MiddleCenter;
+        _sidebarAgentStatus.Cursor = Cursors.Hand;
+        _sidebarAgentStatus.Click += async (_, _) => await ShowSetupAsync();
+        rail.Controls.Add(_sidebarAgentStatus, 0, 2);
 
         var header = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            ColumnCount = 2,
-            RowCount = 2,
-            Margin = Padding.Empty,
-            Padding = new Padding(30, 14, 30, 8),
-            BackColor = Color.FromArgb(246, 248, 252)
+            Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 2, Padding = new Padding(14, 8, 14, 4), Tag = "shell"
         };
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
-        header.RowStyles.Add(new RowStyle(SizeType.Percent, 62));
-        header.RowStyles.Add(new RowStyle(SizeType.Percent, 38));
-
-        _pageTitle.Text = UiText.Get("page.dashboard", _settings.Language);
-        _pageTitle.AutoSize = false;
-        _pageTitle.Dock = DockStyle.Fill;
-        _pageTitle.Font = new Font(Font.FontFamily, 22F, FontStyle.Bold);
-        _pageTitle.TextAlign = ContentAlignment.BottomRight;
-        _pageTitle.ForeColor = Color.FromArgb(30, 41, 59);
-
-        _agentStatus.Text = UiText.Get("agent.checking", _settings.Language);
-        _agentStatus.AutoSize = false;
-        _agentStatus.Dock = DockStyle.Fill;
-        _agentStatus.TextAlign = ContentAlignment.BottomLeft;
-        _agentStatus.Font = new Font(Font.FontFamily, 9.5F, FontStyle.Bold);
-
-        _lastRefresh.Text = "";
-        _lastRefresh.AutoSize = false;
-        _lastRefresh.Dock = DockStyle.Fill;
-        _lastRefresh.TextAlign = ContentAlignment.TopLeft;
-        _lastRefresh.ForeColor = Color.FromArgb(100, 116, 139);
-
-        var subtitle = new Label
-        {
-            Text = UiText.Get("shell.subtitle", _settings.Language),
-            AutoSize = false,
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.TopRight,
-            ForeColor = Color.FromArgb(100, 116, 139),
-            Font = new Font(Font.FontFamily, 9.5F)
-        };
-
-        header.Controls.Add(_pageTitle, 0, 0);
-        header.Controls.Add(_agentStatus, 1, 0);
-        header.Controls.Add(subtitle, 0, 1);
-        header.Controls.Add(_lastRefresh, 1, 1);
-        shell.Controls.Add(header, 0, 1);
-
-        var contentFrame = new Panel
-        {
-            Dock = DockStyle.Fill,
-            Padding = new Padding(30, 8, 30, 28),
-            Margin = Padding.Empty,
-            BackColor = Color.FromArgb(246, 248, 252)
-        };
-
-        _contentHost.Dock = DockStyle.Fill;
-        _contentHost.Margin = Padding.Empty;
-        _contentHost.Padding = Padding.Empty;
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 0));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 64));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 58));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
+        _menu.Click += (_, _) => _compactMenu.Show(_menu, 0, _menu.Height);
+        header.Controls.Add(_menu, 0, 0);
+        _pageTitle.Dock = _agentStatus.Dock = _lastRefresh.Dock = DockStyle.Fill;
+        _pageTitle.Font = new Font(Font.FontFamily, 18f, FontStyle.Bold);
+        _pageTitle.TextAlign = ContentAlignment.MiddleRight;
+        _agentStatus.TextAlign = _lastRefresh.TextAlign = ContentAlignment.MiddleLeft;
+        _agentStatus.Font = new Font(Font.FontFamily, 9.5f, FontStyle.Bold);
+        _agentStatus.Cursor = Cursors.Hand;
+        _agentStatus.Click += async (_, _) => await ShowSetupAsync();
+        _lastRefresh.Font = new Font(Font.FontFamily, 9f);
+        _pageTitle.AutoEllipsis = _lastRefresh.AutoEllipsis = true;
+        header.Controls.Add(_pageTitle, 1, 0);
+        header.Controls.Add(_pageHint, 1, 1);
+        header.Controls.Add(_agentStatus, 2, 0);
+        header.Controls.Add(_lastRefresh, 2, 1);
+        shell.Controls.Add(header, 1, 0);
+        shell.Controls.Add(_viewport, 1, 1);
+        _contentHost.Padding = new Padding(12, 0, 12, 12);
         _contentHost.BackColor = Color.FromArgb(246, 248, 252);
-        contentFrame.Controls.Add(_contentHost);
-        shell.Controls.Add(contentFrame, 0, 2);
-
+        _viewport.Controls.Add(_contentHost);
+        _viewport.SizeChanged += (_, _) => SizeContent();
+        void Adapt()
+        {
+            var compact = ClientSize.Width < LogicalToDeviceUnits(1140);
+            rail.Visible = !compact;
+            _menu.Visible = compact;
+            shell.ColumnStyles[0].Width = compact ? 0 : LogicalToDeviceUnits(218);
+            header.ColumnStyles[0].Width = compact ? LogicalToDeviceUnits(116) : 0;
+            SizeContent();
+        }
+        Resize += (_, _) => Adapt();
+        DpiChanged += (_, _) => Adapt();
+        Adapt();
         ConfigureDatabaseGrid();
         ShowPage("dashboard");
     }
 
-    private Control BuildTopNavigation()
+    private void SizeContent()
     {
-        var bar = new Panel
+        var (w, h) = _currentPageKey switch
         {
-            Dock = DockStyle.Fill,
-            Margin = Padding.Empty,
-            Padding = new Padding(24, 14, 24, 12),
-            BackColor = Color.White
+            "dashboard" => (820, 1020),
+            "settings" => (820, 735),
+            "mobile" => (970, 825),
+            "reports" => (900, 815),
+            "about" => (850, 790),
+            "help" => (640, 660),
+            "restore" => (760, 495),
+            "databases" when _currentDetailsDatabaseId != null => (940, 790),
+            _ => (850, 585)
         };
-
-        var layout = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            RightToLeft = RightToLeft.No,
-            ColumnCount = 3,
-            RowCount = 1,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty,
-            BackColor = Color.White
-        };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 210));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 185));
-
-        var brand = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 2,
-            Margin = Padding.Empty,
-            BackColor = Color.White
-        };
-        brand.RowStyles.Add(new RowStyle(SizeType.Percent, 62));
-        brand.RowStyles.Add(new RowStyle(SizeType.Percent, 38));
-        brand.Controls.Add(new Label
-        {
-            Text = "OdinVault",
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.BottomLeft,
-            ForeColor = Color.FromArgb(15, 23, 42),
-            Font = new Font(Font.FontFamily, 16.5F, FontStyle.Bold),
-            RightToLeft = RightToLeft.No
-        }, 0, 0);
-        brand.Controls.Add(new Label
-        {
-            Text = "Backup Control Center",
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.TopLeft,
-            ForeColor = Color.FromArgb(100, 116, 139),
-            Font = new Font(Font.FontFamily, 8.5F),
-            RightToLeft = RightToLeft.No
-        }, 0, 1);
-        layout.Controls.Add(brand, 0, 0);
-
-        var navigation = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            RightToLeft = UiText.IsPersian(_settings.Language) ? RightToLeft.Yes : RightToLeft.No,
-            FlowDirection = UiText.IsPersian(_settings.Language)
-                ? FlowDirection.RightToLeft
-                : FlowDirection.LeftToRight,
-            WrapContents = false,
-            AutoScroll = true,
-            Margin = Padding.Empty,
-            Padding = new Padding(4, 4, 4, 0),
-            BackColor = Color.White
-        };
-
-        AddNavigationButton(navigation, "dashboard", UiText.Get("nav.dashboard", _settings.Language), 100);
-        AddNavigationButton(navigation, "databases", UiText.Get("nav.databases", _settings.Language), 112);
-        AddNavigationButton(navigation, "backups", UiText.Get("nav.backups", _settings.Language), 96);
-        AddNavigationButton(navigation, "storage", UiText.Get("nav.storage", _settings.Language), 112);
-        AddNavigationButton(navigation, "restore", UiText.Get("nav.restore", _settings.Language), 96);
-        AddNavigationButton(navigation, "alerts", UiText.Get("nav.alerts", _settings.Language), 96);
-        AddNavigationButton(navigation, "reports", UiText.Get("nav.reports", _settings.Language), 96);
-        AddNavigationButton(navigation, "mobile", UiText.Get("nav.mobile", _settings.Language), 112);
-        AddNavigationButton(navigation, "settings", UiText.Get("nav.settings", _settings.Language), 96);
-        AddNavigationButton(navigation, "about", UiText.Get("nav.about", _settings.Language), 92);
-        _navigationHost = navigation;
-        layout.Controls.Add(navigation, 1, 0);
-
-        _sidebarAgentStatus.Text = "● Agent در حال بررسی";
-        _sidebarAgentStatus.Dock = DockStyle.Fill;
-        _sidebarAgentStatus.Padding = new Padding(10, 4, 10, 4);
-        _sidebarAgentStatus.TextAlign = ContentAlignment.MiddleCenter;
-        _sidebarAgentStatus.ForeColor = Color.FromArgb(22, 163, 74);
-        _sidebarAgentStatus.BackColor = Color.FromArgb(240, 253, 244);
-        _sidebarAgentStatus.Font = new Font(Font.FontFamily, 9F, FontStyle.Bold);
-        layout.Controls.Add(_sidebarAgentStatus, 2, 0);
-
-        bar.Controls.Add(layout);
-        return bar;
+        _contentHost.Size = new Size(
+            Math.Max(LogicalToDeviceUnits(w), _viewport.ClientSize.Width - SystemInformation.VerticalScrollBarWidth),
+            Math.Max(LogicalToDeviceUnits(h), _viewport.ClientSize.Height - SystemInformation.HorizontalScrollBarHeight));
     }
 
-    private void AddNavigationButton(
-        FlowLayoutPanel host,
-        string key,
-        string text,
-        int width)
+    private void Caption(string key, string title)
     {
-        var button = new ReaLTaiizor.Controls.HopeButton
-        {
-            Text = text,
-            Width = width,
-            Height = 42,
-            Margin = new Padding(3, 0, 3, 0),
-            Font = new Font(Font.FontFamily, 9.2F, FontStyle.Bold),
-            ButtonType = ReaLTaiizor.Util.HopeButtonType.Default,
-            DefaultColor = Color.White,
-            PrimaryColor = Color.FromArgb(37, 99, 235),
-            TextColor = Color.FromArgb(71, 85, 105),
-            HoverTextColor = Color.FromArgb(37, 99, 235),
-            BorderColor = Color.FromArgb(226, 232, 240),
-            Cursor = Cursors.Hand,
-            RightToLeft = UiText.IsPersian(_settings.Language) ? RightToLeft.Yes : RightToLeft.No
-        };
+        var caption = $"{_icons[key]}    {title}";
+        _navigationButtons[key].Text = caption;
+        _navigationButtons[key].AccessibleName = title;
+        _compactMenu.Items[key]!.Text = caption;
+    }
 
-        button.Click += (_, _) => ShowPage(key);
-        _navigationButtons[key] = button;
-        host.Controls.Add(button);
+    private string PageHint(string key) => key switch
+    {
+        "dashboard" => "برای شروع، راه‌اندازی را بزنید. وضعیت با F5 تازه می‌شود.",
+        "databases" => "برای بکاپ تیک بزنید. برای زمان‌بندی، یک ردیف را انتخاب و ویرایش کنید.",
+        "backups" => "عملیات جاری در بالا و فایل‌های قابل دانلود در تاریخچه پایین صفحه‌اند.",
+        "storage" => "مقصد دوم اختیاری است. مسیر محلی در ویرایش دیتابیس قرار دارد.",
+        "restore" => "بازیابی در یک دیتابیس جدید انجام می‌شود.",
+        "alerts" => "برای پیگیری، روی هشدار دوبار کلیک کنید.",
+        "reports" => "بازه گزارش را انتخاب کنید و نتیجه را در فایل ذخیره کنید.",
+        "mobile" => "گوشی باید به نشانی همین رایانه دسترسی داشته باشد.",
+        "settings" => "ظاهر، رفتار پنجره و راه‌اندازی دوباره را اینجا تنظیم کنید.",
+        "help" => "مشکل را انتخاب کنید و مستقیم به مرحله مربوط بروید.",
+        _ => "نسخه نصب‌شده و امکانات برنامه"
+    };
+
+    private Control BuildGuide()
+    {
+        var list = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(8) };
+        void Row(string title, string hint, EventHandler click)
+        {
+            var index = list.RowStyles.Count;
+            list.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 6));
+            var card = new Panel { Dock = DockStyle.Fill, Margin = new Padding(4, 6, 4, 6), Padding = new Padding(14), BackColor = Color.White };
+            var action = CreateToolbarButton(title);
+            action.AutoSize = false;
+            action.Width = LogicalToDeviceUnits(184);
+            action.Dock = DockStyle.Right;
+            action.Click += click;
+            card.Controls.Add(new Label { Text = hint, Dock = DockStyle.Fill, Padding = new Padding(12, 0, 12, 0), TextAlign = ContentAlignment.MiddleRight });
+            card.Controls.Add(action);
+            list.Controls.Add(card, 0, index);
+        }
+        Row("راه‌اندازی و سرویس", "اگر اولین بار است یا سرویس پاسخ نمی‌دهد، نصب و اتصال را بررسی کنید. مدیریت و سرویس با یک نصب‌کننده عرضه می‌شوند.", async (_, _) => await ShowSetupAsync());
+        Row("اتصال به سرور", "برای افزودن چند دیتابیس از یک سرور، اطلاعات ورود SQL را وارد کنید. حساب ویندوز سرویس ممکن است با حساب شما فرق داشته باشد.", async (_, _) => await DiscoverDatabasesAsync());
+        Row("پوشه و زمان‌بندی", "از ویرایش دیتابیس مسیر را تغییر دهید. سرویس SQL و سرویس بکاپ هر دو باید بتوانند در پوشه بنویسند.", (_, _) => ShowPage("databases"));
+        Row("نتیجه و دانلود", "اگر فایل را نمی‌بینید، وضعیت ساخت و موجود بودن نسخه محلی را در تاریخچه بررسی کنید.", (_, _) => ShowPage("backups"));
+        Row("اتصال گوشی", "روی گوشی از نشانی شبکه رایانه استفاده کنید. localhost روی گوشی به خود گوشی اشاره می‌کند.", (_, _) => ShowPage("mobile"));
+        Row("پشتیبان دوم", "برای نگهداری یک نسخه دیگر، مقصد ارسال یا دریافت را تنظیم کنید. این مرحله برای اولین بکاپ لازم نیست.", (_, _) => { using var dialog = new ReplicaSetupForm(_api); dialog.ShowDialog(this); });
+        return list;
     }
 
     private void ShowPage(string key)
     {
+        _mobilePage?.HideApiKey();
         _currentPageKey = key;
-        foreach (var item in _navigationButtons)
-        {
-            var active = string.Equals(item.Key, key, StringComparison.Ordinal);
-            item.Value.ButtonType = active
-                ? ReaLTaiizor.Util.HopeButtonType.Primary
-                : ReaLTaiizor.Util.HopeButtonType.Default;
-            item.Value.TextColor = active
-                ? Color.White
-                : Color.FromArgb(71, 85, 105);
-            item.Value.HoverTextColor = active
-                ? Color.White
-                : Color.FromArgb(37, 99, 235);
-            item.Value.Invalidate();
-        }
-
+        _currentDetailsDatabaseId = null;
+        _viewport.AutoScrollPosition = Point.Empty;
+        _pageHint.Text = PageHint(key);
+        SizeContent();
         _contentHost.SuspendLayout();
         try
         {
@@ -421,10 +465,24 @@ internal sealed class MainForm : Form
                     _ = RefreshReportsPageAsync();
                     break;
                 case "mobile":
-                    _pageTitle.Text = UiText.Get("page.mobile", _settings.Language);
-                    _mobilePage ??= new MobileConnectionPage(_api, ApplyThemeToContent);
-                    _mobilePage.Reload();
-                    _contentHost.Controls.Add(_mobilePage);
+                    try
+                    {
+                        _pageTitle.Text = UiText.Get("page.mobile", _settings.Language);
+                        _mobilePage ??= new MobileConnectionPage(_api, ApplyThemeToContent);
+                        _mobilePage.Reload();
+                        _contentHost.Controls.Add(_mobilePage);
+                    }
+                    catch (Exception ex)
+                    {
+                        _pageHint.Text = "کلید یا نشانی سرویس خوانده نشد. مجوز حساب ویندوز را بررسی کنید.";
+                        _contentHost.Controls.Add(_guidePage ??= BuildGuide());
+                        ShowError(ex);
+                    }
+                    break;
+                case "help":
+                    _pageTitle.Text = UiText.Get("nav.help", _settings.Language);
+                    _guidePage ??= BuildGuide();
+                    _contentHost.Controls.Add(_guidePage);
                     break;
                 case "about":
                     _pageTitle.Text = UiText.Get("page.about", _settings.Language);
@@ -441,9 +499,114 @@ internal sealed class MainForm : Form
         }
         finally
         {
+            UiLayout.Apply(_contentHost, _settings.Language);
+            _pageHint.Text = UiText.Current(_pageHint.Text);
             ApplyThemeToContent();
             _contentHost.ResumeLayout();
         }
+    }
+
+    private readonly Label _timing = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true };
+    private readonly Label _sqlSummary = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true };
+    private readonly Button _checkSql = CreateToolbarButton("بررسی اتصال‌ها");
+    private readonly Button _firstStep = CreateToolbarButton("راه‌اندازی", true);
+    private IReadOnlyList<DatabaseResponse> _knownDatabases = [];
+    private bool _checkingSql;
+
+    private Control BuildToday()
+    {
+        var card = new TableLayoutPanel
+        {
+            ColumnCount = 1, RowCount = 3, Dock = DockStyle.Fill,
+            BackColor = Color.White, Margin = new Padding(8), Padding = new Padding(14, 8, 14, 8)
+        };
+        card.RowStyles.Add(new RowStyle(SizeType.Absolute, 55));
+        card.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        card.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, WrapContents = false, Margin = Padding.Empty };
+        _firstStep.Click += async (_, _) => await ShowSetupAsync();
+        _checkSql.Click += async (_, _) => await CheckSqlAsync();
+        _checkSql.Enabled = false;
+        actions.Controls.Add(_firstStep);
+        foreach (var (label, key) in new[] { ("گرفتن بکاپ", "databases"), ("تاریخچه و دانلود", "backups"), ("اتصال گوشی", "mobile") })
+        {
+            var button = CreateToolbarButton(label);
+            button.Click += (_, _) => ShowPage(key);
+            actions.Controls.Add(button);
+        }
+        actions.Controls.Add(_checkSql);
+        _timing.Font = new Font(Font.FontFamily, 10.5f, FontStyle.Bold);
+        _timing.Text = "در حال دریافت آخرین بکاپ و زمان‌بندی…";
+        _sqlSummary.Text = "وضعیت اتصال SQL هنوز بررسی نشده است.";
+        card.Controls.Add(actions, 0, 0);
+        card.Controls.Add(_timing, 0, 1);
+        card.Controls.Add(_sqlSummary, 0, 2);
+        return card;
+    }
+
+    private void SetConnections(IReadOnlyList<DatabaseResponse> databases)
+    {
+        var changed = !_knownDatabases.SequenceEqual(databases);
+        _knownDatabases = databases;
+        _firstStep.Text = UiText.Current(databases.Count == 0 ? "شروع راه‌اندازی" : "راه‌اندازی مجدد");
+        _checkSql.Enabled = !_checkingSql && databases.Any(x => x.IsEnabled);
+        if (!changed && databases.Count > 0) return;
+        var count = databases.Where(x => x.IsEnabled).Select(x => $"{x.Host}:{x.Port}")
+            .Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        _sqlSummary.Text = UiText.Current(databases.Count == 0
+            ? "هنوز دیتابیسی ثبت نشده است. برای اولین بکاپ «شروع راه‌اندازی» را بزنید."
+            : !UiText.IsPersian(_settings.Language) ? $"{count} configured servers • Choose Check SQL to verify access."
+            : $"{count} سرور فعال در تنظیمات    •    برای بررسی دسترسی SQL، «بررسی اتصال‌ها» را بزنید.");
+    }
+
+    private async Task CheckSqlAsync()
+    {
+        if (_checkingSql) return;
+        _checkSql.Enabled = false;
+        _checkingSql = true;
+        var active = _knownDatabases.Where(x => x.IsEnabled).ToArray();
+        var failed = new List<string>();
+        try
+        {
+            foreach (var db in active)
+            {
+                if (IsDisposed) return;
+                _sqlSummary.Text = !UiText.IsPersian(_settings.Language) ? $"Checking {db.Host} / {db.DatabaseName} …" : $"بررسی دسترسی به {db.Host} / {db.DatabaseName} …";
+                try
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                    await _api.TestDatabaseAsync(db.Id, timeout.Token);
+                }
+                catch (Exception ex) { failed.Add($"{db.Host} / {db.DatabaseName}   •   {SetupWizard.Guidance(ex)}"); }
+            }
+            if (IsDisposed || !active.SequenceEqual(_knownDatabases.Where(x => x.IsEnabled))) return;
+            _sqlSummary.Text = !UiText.IsPersian(_settings.Language)
+                ? $"SQL at {DateTime.Now:HH:mm} • {active.Length - failed.Count} of {active.Length} connected • {failed.Count} failed"
+                : $"بررسی SQL در {DateTime.Now:HH:mm}   •   {active.Length - failed.Count} اتصال موفق از {active.Length}   •   {failed.Count} ناموفق";
+            if (failed.Count > 0)
+                OdinDialog.Show(this, string.Join("\r\n\r\n", failed), "بررسی اتصال دیتابیس‌ها", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _checkingSql = false;
+            if (!IsDisposed) _checkSql.Enabled = _knownDatabases.Any(x => x.IsEnabled);
+        }
+    }
+
+    private static string TimingText(DashboardResponse dashboard)
+    {
+        if (dashboard.Timing == null)
+            return UiText.Current("برای مشاهده زمان‌بندی و آخرین موفقیت، سرویس بکاپ ویندوز را به‌روز کنید.");
+        var timing = dashboard.Timing;
+        var last = timing.LastSuccessUtc is DateTime lastUtc
+            ? FormatDashboardTime(DateTime.SpecifyKind(lastUtc, DateTimeKind.Utc)) : "ثبت نشده";
+        var next = timing.NextScheduledUtc is DateTime nextUtc
+            ? FormatDashboardTime(DateTime.SpecifyKind(nextUtc, DateTimeKind.Utc)) : "تنظیم نشده";
+        if (!UiText.IsPersian(UiLayout.CurrentLanguage))
+            return $"Last success   {UiText.Current(last)}   •   Next   {UiText.Current(next)}   (local time)" +
+                (timing.InvalidSchedules > 0 ? $"   •   Invalid schedules: {timing.InvalidSchedules}" : "");
+        return $"آخرین بکاپ موفق   {last}     •     نوبت بعدی   {next}    (ساعت این رایانه)" +
+               (timing.InvalidSchedules > 0 ? $"    •    {timing.InvalidSchedules} زمان‌بندی نامعتبر" : "");
     }
 
     private Control BuildDashboardPage()
@@ -452,14 +615,16 @@ internal sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 3,
+            RowCount = 4,
             Margin = Padding.Empty,
             Padding = Padding.Empty,
             BackColor = Color.FromArgb(246, 248, 252)
         };
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 166));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 190));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 315));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.Controls.Add(BuildToday(), 0, 0);
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 306));
 
         var kpis = new TableLayoutPanel
         {
@@ -475,8 +640,8 @@ internal sealed class MainForm : Form
         kpis.Controls.Add(BuildKpiCard("دیتابیس‌های محافظت‌شده", _protectedValue, "از کل دیتابیس‌های فعال"), 0, 0);
         kpis.Controls.Add(BuildKpiCard("خطاهای ۲۴ ساعت اخیر", _failedValue, "عملیات ناموفق یا متوقف‌شده"), 1, 0);
         kpis.Controls.Add(BuildKpiCard("عملیات فعال", _activeJobsValue, "در صف یا در حال اجرا"), 2, 0);
-        kpis.Controls.Add(BuildKpiCard("فضای آزاد بکاپ", _storageValue, "فضای مقصد محلی Agent"), 3, 0);
-        root.Controls.Add(kpis, 0, 0);
+        kpis.Controls.Add(BuildKpiCard("فضای آزاد بکاپ", _storageValue, "فضای مقصد محلی سرویس"), 3, 0);
+        root.Controls.Add(kpis, 0, 1);
 
         var chartsContainer = new TableLayoutPanel
         {
@@ -538,7 +703,7 @@ internal sealed class MainForm : Form
         charts.Controls.Add(_backupSizeChart, 0, 0);
         charts.Controls.Add(_backupStatusChart, 1, 0);
         chartsContainer.Controls.Add(charts, 0, 1);
-        root.Controls.Add(chartsContainer, 0, 1);
+        root.Controls.Add(chartsContainer, 0, 3);
 
         var lower = new TableLayoutPanel
         {
@@ -566,6 +731,12 @@ internal sealed class MainForm : Form
         lower.Controls.Add(BuildDashboardSection("نیازمند توجه", _attentionList), 0, 0);
         lower.Controls.Add(BuildDashboardSection("فعالیت‌های اخیر", _activityList), 1, 0);
         root.Controls.Add(lower, 0, 2);
+
+        foreach (var list in new[] { _attentionList, _activityList })
+            list.SizeChanged += (_, _) =>
+            {
+                foreach (Control row in list.Controls) row.Width = Math.Max(240, list.ClientSize.Width - 44);
+            };
 
         RenderEmptyList(_attentionList, "در حال دریافت وضعیت...");
         RenderEmptyList(_activityList, "در حال دریافت فعالیت‌ها...");
@@ -666,7 +837,10 @@ internal sealed class MainForm : Form
 
     private static string FormatChartDate(DateTime utc)
     {
-        var local = utc.Kind == DateTimeKind.Utc ? utc.ToLocalTime() : utc;
+        var local = utc.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime()
+            : utc.ToLocalTime();
+        if (!UiText.IsPersian(UiLayout.CurrentLanguage)) return local.ToString("MM/dd", System.Globalization.CultureInfo.InvariantCulture);
         var calendar = new System.Globalization.PersianCalendar();
         return $"{calendar.GetMonth(local):00}/{calendar.GetDayOfMonth(local):00}";
     }
@@ -690,7 +864,7 @@ internal sealed class MainForm : Form
     {
         var accent = title.Contains("خطا", StringComparison.Ordinal)
             ? Color.FromArgb(239, 68, 68)
-            : title.Contains("Job", StringComparison.Ordinal)
+            : title.Contains("عملیات", StringComparison.Ordinal)
                 ? Color.FromArgb(14, 165, 233)
                 : title.Contains("فضای", StringComparison.Ordinal)
                     ? Color.FromArgb(139, 92, 246)
@@ -799,13 +973,14 @@ internal sealed class MainForm : Form
 
     private void RenderDashboard(DashboardResponse dashboard)
     {
+        _timing.Text = TimingText(dashboard);
         _protectedValue.Text = $"{dashboard.ProtectedDatabases} / {dashboard.EnabledDatabases}";
         _failedValue.Text = dashboard.FailedJobsLast24Hours.ToString();
         _activeJobsValue.Text = dashboard.ActiveJobs.ToString();
         _storageValue.Text = FormatBytes(dashboard.StorageFreeBytes);
 
         _attentionList.SuspendLayout();
-        _attentionList.Controls.Clear();
+        while (_attentionList.Controls.Count > 0) _attentionList.Controls[0].Dispose();
         if (dashboard.Attention.Count == 0)
         {
             RenderEmptyList(_attentionList, "مورد مهمی نیازمند توجه نیست.");
@@ -818,7 +993,7 @@ internal sealed class MainForm : Form
         _attentionList.ResumeLayout();
 
         _activityList.SuspendLayout();
-        _activityList.Controls.Clear();
+        while (_activityList.Controls.Count > 0) _activityList.Controls[0].Dispose();
         if (dashboard.RecentActivity.Count == 0)
         {
             RenderEmptyList(_activityList, "هنوز سابقه بکاپی ثبت نشده است.");
@@ -854,6 +1029,16 @@ internal sealed class MainForm : Form
             TextAlign = ContentAlignment.MiddleRight,
             ForeColor = critical ? Color.FromArgb(150, 45, 45) : Color.FromArgb(140, 95, 25)
         });
+        var open = CreateToolbarButton("بررسی");
+        open.AutoSize = false;
+        open.Width = LogicalToDeviceUnits(80);
+        open.Dock = DockStyle.Left;
+        open.Click += async (_, _) =>
+        {
+            if (item.DatabaseId == Guid.Empty) ShowPage("alerts");
+            else await ShowDatabaseDetailsAsync(item.DatabaseId);
+        };
+        panel.Controls.Add(open);
         return panel;
     }
 
@@ -862,7 +1047,7 @@ internal sealed class MainForm : Form
         var succeeded = item.Status == 2;
         var verifyFailed = item.VerificationStatus == 3;
         var statusText = succeeded
-            ? verifyFailed ? "موفق؛ Verify ناموفق" : "موفق"
+            ? verifyFailed ? "فایل ساخته شد، بررسی سلامت ناموفق" : "موفق"
             : item.Status == 3 ? "ناموفق" : "در حال انجام";
 
         var panel = new Panel
@@ -882,6 +1067,12 @@ internal sealed class MainForm : Form
             TextAlign = ContentAlignment.MiddleRight,
             ForeColor = Color.FromArgb(55, 65, 80)
         });
+        var history = CreateToolbarButton("سوابق");
+        history.AutoSize = false;
+        history.Width = LogicalToDeviceUnits(76);
+        history.Dock = DockStyle.Left;
+        history.Click += (_, _) => ShowPage("backups");
+        panel.Controls.Add(history);
         return panel;
     }
 
@@ -912,7 +1103,10 @@ internal sealed class MainForm : Form
 
     private static string FormatDashboardTime(DateTime utc)
     {
-        var local = utc.Kind == DateTimeKind.Utc ? utc.ToLocalTime() : utc;
+        var local = utc.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime()
+            : utc.ToLocalTime();
+        if (!UiText.IsPersian(UiLayout.CurrentLanguage)) return local.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
         var calendar = new System.Globalization.PersianCalendar();
         return $"{calendar.GetYear(local):0000}/{calendar.GetMonth(local):00}/{calendar.GetDayOfMonth(local):00} {local:HH:mm}";
     }
@@ -984,10 +1178,14 @@ internal sealed class MainForm : Form
         });
         root.Controls.Add(toolbar, 0, 0);
 
+        _downloadable.CheckedChanged += (_, _) => ApplyBackupsFilters();
+        toolbar.Controls.Add(_downloadable);
+        toolbar.Controls.Add(_historyCount);
+        toolbar.AutoScroll = true;
         ConfigureJobsGrid();
         ConfigureBackupHistoryGrid();
 
-        root.Controls.Add(BuildBackupsSection("Jobها", _jobsGrid), 0, 1);
+        root.Controls.Add(BuildBackupsSection("عملیات بکاپ", _jobsGrid), 0, 1);
         root.Controls.Add(BuildBackupsSection("تاریخچه بکاپ", _backupHistoryGrid), 0, 2);
 
         return root;
@@ -1034,6 +1232,16 @@ internal sealed class MainForm : Form
         _jobsGrid.Columns.Add("Error", "خطا");
     }
 
+    private static string? DownloadBlock(BackupHistoryOverviewResponse backup) => backup switch
+    {
+        { Status: 3 } => "ساخت بکاپ ناموفق بود. ستون خطا و مسیر ذخیره را بررسی کنید.",
+        { Status: not 2 } => "ساخت بکاپ کامل نشده است. پس از پایان عملیات F5 را بزنید.",
+        { VerificationStatus: 3 } => "بررسی سلامت ناموفق بود. یک بکاپ سالم دیگر انتخاب کنید.",
+        { VerificationStatus: 1 } => "بررسی سلامت هنوز تمام نشده است. کمی بعد F5 را بزنید.",
+        { LocalFileAvailable: false } => "نسخه محلی در دسترس نیست. مسیر ذخیره و مقصدهای نسخه دوم را بررسی کنید.",
+        _ => null
+    };
+
     private void ConfigureBackupHistoryGrid()
     {
         ConfigureReadOnlyGrid(_backupHistoryGrid);
@@ -1041,11 +1249,28 @@ internal sealed class MainForm : Form
         _backupHistoryGrid.Columns.Add("Database", "دیتابیس");
         _backupHistoryGrid.Columns.Add("Date", "زمان");
         _backupHistoryGrid.Columns.Add("Status", "وضعیت");
-        _backupHistoryGrid.Columns.Add("Verify", "Verify");
+        _backupHistoryGrid.Columns.Add("Verify", "سلامت");
         _backupHistoryGrid.Columns.Add("Size", "حجم");
         _backupHistoryGrid.Columns.Add("Duration", "مدت");
-        _backupHistoryGrid.Columns.Add("Local", "فایل Local");
+        _backupHistoryGrid.Columns.Add("Local", "فایل محلی");
         _backupHistoryGrid.Columns.Add("Error", "خطا");
+        _backupHistoryGrid.Columns.Add(new DataGridViewButtonColumn { Name = "Download", HeaderText = "دریافت" });
+        _backupHistoryGrid.Columns["Download"]!.DisplayIndex = 1;
+        _backupHistoryGrid.Columns["Date"]!.MinimumWidth = LogicalToDeviceUnits(155);
+        _backupHistoryGrid.Columns["Download"]!.MinimumWidth = LogicalToDeviceUnits(78);
+        _backupHistoryGrid.CellContentClick += async (_, e) =>
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex != _backupHistoryGrid.Columns["Download"]!.Index ||
+                _backupHistoryGrid.Rows[e.RowIndex].Tag is not Guid id) return;
+            var backup = _backupOverview?.Backups.FirstOrDefault(b => b.Id == id);
+            if (backup == null) return;
+            if (DownloadBlock(backup) is string reason)
+            {
+                OdinDialog.Show(this, reason, "دلیل در دسترس نبودن دانلود");
+                return;
+            }
+            await _api.DownloadBackupAsync(id, backup.SizeBytes);
+        };
     }
 
     private static void ConfigureReadOnlyGrid(DataGridView grid)
@@ -1162,19 +1387,20 @@ internal sealed class MainForm : Form
             var row = _jobsGrid.Rows[rowIndex];
             row.Tag = job.Id;
             if (job.Status is 3 or 4)
-                row.DefaultCellStyle.ForeColor = Color.FromArgb(155, 55, 55);
+                row.DefaultCellStyle.ForeColor = IsOdinDarkTheme ? Color.FromArgb(252, 165, 165) : Color.FromArgb(155, 55, 55);
             else if (job.Status == 1)
-                row.DefaultCellStyle.ForeColor = Color.FromArgb(45, 95, 155);
+                row.DefaultCellStyle.ForeColor = IsOdinDarkTheme ? Color.FromArgb(147, 197, 253) : Color.FromArgb(45, 95, 155);
         }
 
         var backups = _backupOverview.Backups
             .Where(x => !databaseId.HasValue || x.DatabaseEndpointId == databaseId.Value)
-            .Where(x => statusFilter < 0 ||
-                        statusFilter == 2 && x.Status == 2 ||
-                        statusFilter == 3 && x.Status == 3)
+            .Where(x => statusFilter < 0 || x.Status == statusFilter)
+            .Where(x => !_downloadable.Checked || DownloadBlock(x) == null)
             .OrderByDescending(x => x.StartedAtUtc)
             .ToList();
 
+        _historyCount.Text = backups.Count == 0 ? UiText.Current("بدون نتیجه")
+            : UiText.IsPersian(_settings.Language) ? $"{backups.Count} بکاپ" : $"{backups.Count} backups";
         _backupHistoryGrid.Rows.Clear();
         foreach (var backup in backups)
         {
@@ -1191,13 +1417,16 @@ internal sealed class MainForm : Form
                 FormatVerificationStatus(backup.VerificationStatus),
                 FormatBytes(backup.SizeBytes),
                 duration,
-                backup.LocalFileAvailable ? "موجود" : "حذف‌شده",
+                backup.LocalFileAvailable ? "موجود" : "ناموجود",
                 backup.Error ?? "—");
 
             var row = _backupHistoryGrid.Rows[rowIndex];
             row.Tag = backup.Id;
+            var reason = DownloadBlock(backup);
+            row.Cells["Download"].Value = UiText.Current(reason == null ? "دانلود" : "چرا؟");
+            row.Cells["Download"].ToolTipText = reason ?? "ذخیره فایل بکاپ روی این رایانه";
             if (backup.Status == 3 || backup.VerificationStatus == 3)
-                row.DefaultCellStyle.ForeColor = Color.FromArgb(155, 55, 55);
+                row.DefaultCellStyle.ForeColor = IsOdinDarkTheme ? Color.FromArgb(252, 165, 165) : Color.FromArgb(155, 55, 55);
         }
     }
 
@@ -1216,8 +1445,8 @@ internal sealed class MainForm : Form
         "queued" => "در صف",
         "backup" => "ساخت بکاپ",
         "verify" => "بررسی سلامت",
-        "replicating" => "ارسال Replica",
-        "retention" => "پاکسازی نگهداری",
+        "replicating" => "ارسال نسخه دوم",
+        "retention" => "پاک‌سازی نسخه‌های قدیمی",
         "complete" => "کامل",
         "failed" => "ناموفق",
         "interrupted" => "متوقف‌شده",
@@ -1270,7 +1499,7 @@ internal sealed class MainForm : Form
         _localStorageStatus.Dock = DockStyle.Fill;
         _localStorageStatus.TextAlign = ContentAlignment.MiddleRight;
 
-        local.Controls.Add(WrapStorageMetric("مسیر Local", _localStoragePath), 0, 0);
+        local.Controls.Add(WrapStorageMetric("مسیر محلی", _localStoragePath), 0, 0);
         local.Controls.Add(WrapStorageMetric("فضای آزاد", _localStorageFree), 1, 0);
         local.Controls.Add(WrapStorageMetric("وضعیت", _localStorageStatus), 2, 0);
         root.Controls.Add(local, 0, 0);
@@ -1296,7 +1525,7 @@ internal sealed class MainForm : Form
         var toggle = new Button { Text = "فعال / غیرفعال", AutoSize = true, Height = 36 };
         toggle.Click += async (_, _) => await ToggleSelectedStorageAsync();
 
-        var replicaSetup = new Button { Text = "مقصدهای Replica", AutoSize = true, Height = 36 };
+        var replicaSetup = new Button { Text = "مقصدهای نسخه دوم", AutoSize = true, Height = 36 };
         replicaSetup.Click += (_, _) =>
         {
             using var dialog = new ReplicaSetupForm(_api);
@@ -1327,8 +1556,8 @@ internal sealed class MainForm : Form
         _storageGrid.Columns.Add("Status", "وضعیت");
         _storageGrid.Columns.Add("Endpoint", "مسیر / حساب / مقصد");
         _storageGrid.Columns.Add("Databases", "دیتابیس‌ها");
-        _storageGrid.Columns.Add("Success", "Replica موفق");
-        _storageGrid.Columns.Add("Failed", "Replica ناموفق");
+        _storageGrid.Columns.Add("Success", "ارسال موفق");
+        _storageGrid.Columns.Add("Failed", "ارسال ناموفق");
         _storageGrid.Columns.Add("LastSuccess", "آخرین موفقیت");
         _storageGrid.Columns.Add("LastError", "آخرین خطا");
         root.Controls.Add(BuildBackupsSection("مقصدهای ذخیره‌سازی", _storageGrid), 0, 2);
@@ -1550,7 +1779,7 @@ internal sealed class MainForm : Form
 
         root.Controls.Add(new Label
         {
-            Text = "Restore امن به دیتابیس جدید",
+            Text = "بازیابی در دیتابیس جدید",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleRight,
             Font = new Font(Font.FontFamily, 18F, FontStyle.Bold),
@@ -1560,12 +1789,12 @@ internal sealed class MainForm : Form
         root.Controls.Add(new Label
         {
             Text =
-                "در این نسخه Restore فقط از بکاپ موفقی که فایل Local آن روی Agent موجود است انجام می‌شود.\r\n\r\n" +
+                "یک بکاپ موفق انتخاب کنید که فایل آن روی رایانه سرویس موجود باشد.\r\n\r\n" +
                 "• دیتابیس مقصد باید نام جدید داشته باشد.\r\n" +
-                "• هیچ دیتابیس موجودی overwrite نمی‌شود.\r\n" +
-                "• قبل از اجرا RESTORE VERIFYONLY و FILELISTONLY انجام می‌شود.\r\n" +
+                "• دیتابیس‌های موجود جایگزین نمی‌شوند.\r\n" +
+                "• قبل از اجرا، سلامت بکاپ و فهرست فایل‌ها بررسی می‌شود.\r\n" +
                 "• مسیر MDF/LDF از مسیرهای پیش‌فرض خود SQL Server ساخته می‌شود.\r\n" +
-                "• اگر Backup یا Restore دیگری روی همان endpoint در حال اجرا باشد، عملیات شروع نمی‌شود.",
+                "• اگر سرور در حال بکاپ یا بازیابی است، تا پایان عملیات صبر کنید.",
             Dock = DockStyle.Fill,
             Padding = new Padding(18),
             TextAlign = ContentAlignment.TopRight,
@@ -1582,7 +1811,7 @@ internal sealed class MainForm : Form
 
         var start = new Button
         {
-            Text = "شروع Restore Wizard",
+            Text = "انتخاب بکاپ و بررسی مقصد",
             AutoSize = true,
             Height = 40,
             Padding = new Padding(14, 2, 14, 2)
@@ -1691,7 +1920,7 @@ internal sealed class MainForm : Form
                 await OpenAlertAsync(_alertsGrid.Rows[e.RowIndex]);
         };
 
-        root.Controls.Add(BuildBackupsSection("Notification Center", _alertsGrid), 0, 1);
+        root.Controls.Add(BuildBackupsSection("فهرست هشدارها", _alertsGrid), 0, 1);
         return root;
     }
 
@@ -1840,12 +2069,8 @@ internal sealed class MainForm : Form
 
     private void UpdateAlertNavigationBadge(int unreadCount)
     {
-        if (!_navigationButtons.TryGetValue("alerts", out var button))
-            return;
-
-        button.Text = unreadCount > 0
-            ? $"هشدارها ({unreadCount})"
-            : "هشدارها";
+        var title = UiText.Get("nav.alerts", _settings.Language);
+        Caption("alerts", unreadCount > 0 ? $"{title} ({unreadCount})" : title);
     }
 
     private static string FormatAlertSeverity(string severity) =>
@@ -1858,9 +2083,9 @@ internal sealed class MainForm : Form
     private static string FormatAlertCategory(string category) => category switch
     {
         "backup" => "بکاپ",
-        "verify" => "Verify",
-        "replica" => "Replica",
-        "job" => "Job",
+        "verify" => "بررسی سلامت",
+        "replica" => "ارسال نسخه دوم",
+        "job" => "عملیات",
         "protection" => "حفاظت",
         "storage" => "فضا",
         "health" => "Agent",
@@ -1941,7 +2166,7 @@ internal sealed class MainForm : Form
         _reportStatusChart.Dock = DockStyle.Fill;
         _reportSizeChart.Dock = DockStyle.Fill;
 
-        _reportStatusChart.ChartTitle = "روند موفق / ناموفق / Verify ناموفق";
+        _reportStatusChart.ChartTitle = "روند بکاپ و خطاهای بررسی سلامت";
         _reportStatusChart.Kind = BackupChartKind.Bar;
         _reportStatusChart.ValueFormatter = value => value.ToString("0");
         _reportStatusChart.Margin = new Padding(6);
@@ -1971,8 +2196,8 @@ internal sealed class MainForm : Form
         _reportDatabaseGrid.Columns.Add("SuccessRate", "نرخ موفقیت");
         _reportDatabaseGrid.Columns.Add("Succeeded", "موفق");
         _reportDatabaseGrid.Columns.Add("Failed", "ناموفق");
-        _reportDatabaseGrid.Columns.Add("Verify", "Verify ناموفق");
-        _reportDatabaseGrid.Columns.Add("Replica", "Replica ناموفق");
+        _reportDatabaseGrid.Columns.Add("Verify", "خطای سلامت");
+        _reportDatabaseGrid.Columns.Add("Replica", "ارسال ناموفق");
         _reportDatabaseGrid.Columns.Add("AverageDuration", "میانگین مدت");
         _reportDatabaseGrid.Columns.Add("LatestSize", "آخرین حجم");
         _reportDatabaseGrid.Columns.Add("Growth", "رشد حجم");
@@ -2222,7 +2447,7 @@ internal sealed class MainForm : Form
         }, 0, 3);
         identityContent.Controls.Add(new Label
         {
-            Text = "OdinVault برای اجرای متمرکز Backup Jobها، بررسی سلامت فایل‌های بکاپ، نگهداری محلی و مقصدهای Replica، گزارش‌گیری و Restore طراحی شده است. Agent مستقل از Manager اجرا می‌شود و Manager مرکز کنترل و مانیتورینگ آن است.",
+            Text = "از صفحه سرورها دیتابیس‌ها را انتخاب کنید و برایشان زمان بکاپ تعیین کنید. سرویس حتی پس از بستن این پنجره کار می‌کند. نتیجه و فایل‌ها در بخش بکاپ و دانلود قرار دارند.",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.TopRight,
             AutoEllipsis = true,
@@ -2285,11 +2510,11 @@ internal sealed class MainForm : Form
         [
             "✓ بکاپ زمان‌بندی‌شده SQL Server",
             "✓ Verify و کنترل سلامت فایل بکاپ",
-            "✓ Restore امن به دیتابیس جدید",
+            "✓ بازیابی در دیتابیس جدید",
             "✓ Replica و مقصدهای ذخیره‌سازی",
             "✓ Google Drive و OdinVault Replica",
             "✓ اپ موبایل و اتصال امن به Agent",
-            "✓ هشدارها و Notification Center",
+            "✓ هشدارها و پیگیری مشکلات",
             "✓ گزارش‌ها، CSV و نمودارهای مدیریتی"
         ];
 
@@ -2321,7 +2546,7 @@ internal sealed class MainForm : Form
         {
             Text =
                 "ساختار اجرا\r\n\r\n" +
-                "Agent  •  اجرای Jobها و API محلی\r\n" +
+                "Agent  •  اجرای عملیات بکاپ و API محلی\r\n" +
                 "Manager  •  کنترل، مانیتورینگ، Restore و تنظیمات\r\n" +
                 "Mobile  •  مشاهده وضعیت و عملیات مجاز از راه دور\r\n\r\n" +
                 "Agent به‌صورت مستقل کار می‌کند؛ بسته شدن Manager باعث توقف زمان‌بندی یا بکاپ‌ها نمی‌شود.",
@@ -2518,7 +2743,13 @@ internal sealed class MainForm : Form
                 Theme = _settingTheme.SelectedIndex == 1 ? "Dark" : "Light",
                 Language = _settingLanguage.SelectedIndex == 1 ? "en" : "fa"
             };
-            _settingsStore.Save(_settings);
+            try { _settingsStore.Save(_settings); }
+            catch (Exception ex)
+            {
+                _settings = _settingsStore.Load();
+                ShowError(ex);
+                return;
+            }
             ApplyLanguage();
             ApplyTheme();
         };
@@ -2560,14 +2791,9 @@ internal sealed class MainForm : Form
         openMobile.Click += (_, _) => ShowPage("mobile");
         panel.Controls.Add(openMobile, 0, 3);
 
-        panel.Controls.Add(new Label
-        {
-            Text = "تنظیم Host، Port، API Key و تست اتصال از تب «اتصال موبایل» انجام می‌شود.",
-            AutoSize = true,
-            MaximumSize = new Size(430, 0),
-            ForeColor = Color.FromArgb(105, 115, 130),
-            Margin = new Padding(6)
-        }, 0, 4);
+        var setup = CreateToolbarButton("اجرای راهنمای راه‌اندازی");
+        setup.Click += async (_, _) => await ShowSetupAsync();
+        panel.Controls.Add(setup, 0, 4);
 
         return panel;
     }
@@ -2596,15 +2822,8 @@ internal sealed class MainForm : Form
             Margin = new Padding(6, 10, 6, 10)
         }, 0, 1);
 
-        var check = new Button
-        {
-            Text = "بررسی بروزرسانی",
-            AutoSize = true,
-            Height = 36,
-            Margin = new Padding(6)
-        };
-        check.Click += async (_, _) => await CheckForUpdatesAsync(silent: false);
-        panel.Controls.Add(check, 0, 2);
+        ConfigureButton(_updateButton, "بررسی بروزرسانی", async (_, _) => await CheckForUpdatesAsync(silent: false));
+        panel.Controls.Add(_updateButton, 0, 2);
 
         panel.Controls.Add(new Label
         {
@@ -2616,7 +2835,7 @@ internal sealed class MainForm : Form
 
         panel.Controls.Add(new Label
         {
-            Text = "مدیریت بکاپ SQL Server، Restore، Replica و مانیتورینگ.",
+            Text = "مدیریت بکاپ، بازیابی، ارسال نسخه دوم و پایش SQL Server.",
             AutoSize = true,
             MaximumSize = new Size(430, 0),
             Margin = new Padding(6)
@@ -2635,8 +2854,9 @@ internal sealed class MainForm : Form
             ? 1
             : 0;
         _settingLanguage.SelectedIndex = UiText.IsPersian(_settings.Language) ? 0 : 1;
-        _settingMobileUrl.Text = _api.GetMobileBaseUrl();
-        _settingVersion.Text = $"نسخه Manager: {_updates.GetCurrentVersion()}";
+        try { _settingMobileUrl.Text = _api.GetMobileBaseUrl(); }
+        catch { _settingMobileUrl.Text = "مجوز خواندن نشانی اتصال را بررسی کنید."; }
+        _settingVersion.Text = $"نسخه مدیریت: {_updates.GetCurrentVersion()}";
     }
 
     private void SaveManagerSettings()
@@ -2649,7 +2869,13 @@ internal sealed class MainForm : Form
             _settingTheme.SelectedIndex == 1 ? "Dark" : "Light",
             _settingLanguage.SelectedIndex == 1 ? "en" : "fa");
 
-        _settingsStore.Save(_settings);
+        try { _settingsStore.Save(_settings); }
+        catch (Exception ex)
+        {
+            _settings = _settingsStore.Load();
+            ShowError(ex);
+            return;
+        }
         UiLayout.SetLanguage(_settings.Language);
         ApplyLanguage();
         ApplyTheme();
@@ -2711,7 +2937,17 @@ internal sealed class MainForm : Form
         open.Click += (_, _) => RestoreFromTray();
 
         var backupAll = new ToolStripMenuItem("بکاپ همه دیتابیس‌ها الآن");
-        backupAll.Click += async (_, _) => await BackupAllFromTrayAsync();
+        backupAll.Click += async (_, _) =>
+        {
+            if (_wizardOpen || !_refreshButton.Enabled || !Enabled) return;
+            backupAll.Enabled = false;
+            try { await BackupAllFromTrayAsync(); }
+            finally { if (!IsDisposed) backupAll.Enabled = true; }
+        };
+        var history = new ToolStripMenuItem("تاریخچه و دانلود بکاپ");
+        history.Click += (_, _) => { RestoreFromTray(); ShowPage("backups"); };
+        var guide = new ToolStripMenuItem("راهنما و عیب‌یابی");
+        guide.Click += (_, _) => { RestoreFromTray(); ShowPage("help"); };
 
         var refresh = new ToolStripMenuItem("بروزرسانی وضعیت");
         refresh.Click += async (_, _) =>
@@ -2720,7 +2956,7 @@ internal sealed class MainForm : Form
             await RefreshAllAsync();
         };
 
-        var exit = new ToolStripMenuItem("خروج از Manager");
+        var exit = new ToolStripMenuItem("بستن مدیریت (سرویس فعال می‌ماند)");
         exit.Click += (_, _) =>
         {
             _allowExit = true;
@@ -2728,12 +2964,18 @@ internal sealed class MainForm : Form
         };
 
         menu.Items.Add(open);
+        menu.Items.Add(history);
+        menu.Items.Add(guide);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(backupAll);
         menu.Items.Add(refresh);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exit);
 
+        menu.Opening += (_, _) =>
+        {
+            foreach (ToolStripItem item in menu.Items) item.Text = UiText.Current(item.Text ?? "");
+        };
         _trayIcon.Text = "OdinVault Manager";
         _trayIcon.Icon = SystemIcons.Shield;
         _trayIcon.ContextMenuStrip = menu;
@@ -2749,7 +2991,7 @@ internal sealed class MainForm : Form
         if (showNotification && _settings.ShowTrayNotifications)
         {
             _trayIcon.BalloonTipTitle = "OdinVault";
-            _trayIcon.BalloonTipText = "Manager در System Tray فعال است. Agent و زمان‌بندی‌ها مستقل به کار ادامه می‌دهند.";
+            _trayIcon.BalloonTipText = "برنامه کنار ساعت ویندوز است. سرویس بکاپ و زمان‌بندی‌ها به کار ادامه می‌دهند.";
             _trayIcon.BalloonTipIcon = ToolTipIcon.Info;
             _trayIcon.ShowBalloonTip(3000);
         }
@@ -2778,6 +3020,9 @@ internal sealed class MainForm : Form
                 return;
             }
 
+            if (IsDisposed || !OdinDialog.Confirm(Visible ? this : null,
+                $"برای هر {databases.Count} دیتابیس فعال بکاپ گرفته شود؟ قوانین نگهداری و ارسال نسخه دوم اجرا می‌شوند.",
+                "بکاپ گروهی")) return;
             var succeeded = 0;
             var failed = 0;
 
@@ -2829,33 +3074,10 @@ internal sealed class MainForm : Form
         UiLayout.SetLanguage(_settings.Language);
         ApplyFormDirection();
 
-        if (_navigationHost is not null)
-        {
-            _navigationHost.RightToLeft = UiText.IsPersian(_settings.Language)
-                ? RightToLeft.Yes
-                : RightToLeft.No;
-            _navigationHost.FlowDirection = UiText.IsPersian(_settings.Language)
-                ? FlowDirection.RightToLeft
-                : FlowDirection.LeftToRight;
-        }
+        foreach (var key in _icons.Keys)
+            Caption(key, UiText.Get($"nav.{key}", _settings.Language));
 
-        var navKeys = new[]
-        {
-            "dashboard", "databases", "backups", "storage", "restore",
-            "alerts", "reports", "mobile", "settings", "about"
-        };
-        foreach (var key in navKeys)
-        {
-            if (_navigationButtons.TryGetValue(key, out var button))
-            {
-                button.Text = UiText.Get($"nav.{key}", _settings.Language);
-                button.RightToLeft = UiText.IsPersian(_settings.Language)
-                    ? RightToLeft.Yes
-                    : RightToLeft.No;
-            }
-        }
-
-        _agentStatus.Text = UiText.Get("agent.checking", _settings.Language);
+        if (string.IsNullOrEmpty(_agentStatus.Text)) _agentStatus.Text = UiText.Get("agent.checking", _settings.Language);
 
         if (_settingLanguage.Items.Count > 0)
         {
@@ -2869,6 +3091,8 @@ internal sealed class MainForm : Form
         }
 
         ApplyDirectionRecursive(this, UiText.IsPersian(_settings.Language), _settings.Language);
+        _viewport.RightToLeft = RightToLeft.No;
+        _contentHost.RightToLeft = UiText.IsPersian(_settings.Language) ? RightToLeft.Yes : RightToLeft.No;
         ShowPage(_currentPageKey);
     }
 
@@ -2899,20 +3123,11 @@ internal sealed class MainForm : Form
         foreach (var item in _navigationButtons)
         {
             var button = item.Value;
-            var active = button.ButtonType == ReaLTaiizor.Util.HopeButtonType.Primary;
-            button.DefaultColor = surface;
-            button.PrimaryColor = dark
-                ? Color.FromArgb(59, 130, 246)
-                : Color.FromArgb(37, 99, 235);
-            button.BorderColor = border;
-            button.TextColor = active
-                ? Color.White
-                : primary;
-            button.HoverTextColor = active
-                ? Color.White
-                : dark
-                    ? Color.FromArgb(147, 197, 253)
-                    : Color.FromArgb(37, 99, 235);
+            var active = item.Key == _currentPageKey;
+            button.BackColor = active ? dark ? Color.FromArgb(35, 69, 107) : Color.FromArgb(226, 239, 255) : surface;
+            button.ForeColor = active ? dark ? Color.FromArgb(189, 221, 255) : Color.FromArgb(19, 77, 157) : primary;
+            button.FlatAppearance.MouseOverBackColor = dark ? Color.FromArgb(48, 71, 100) : Color.FromArgb(233, 241, 252);
+            button.TextAlign = UiText.IsPersian(_settings.Language) ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft;
             button.Invalidate();
         }
 
@@ -2921,8 +3136,8 @@ internal sealed class MainForm : Form
         _contentHost.BackColor = background;
 
         // Preserve the semantic Agent status colors while adapting the badge surface.
-        var offline = _sidebarAgentStatus.Text.Contains("Offline", StringComparison.OrdinalIgnoreCase);
-        var attention = _sidebarAgentStatus.Text.Contains("Attention", StringComparison.OrdinalIgnoreCase);
+        var offline = _sidebarAgentStatus.Tag is false;
+        var attention = _sidebarAgentStatus.Tag == null;
         _sidebarAgentStatus.ForeColor = offline
             ? (dark ? Color.FromArgb(252, 165, 165) : Color.FromArgb(185, 28, 28))
             : attention
@@ -2959,6 +3174,8 @@ internal sealed class MainForm : Form
                 ? Color.FromArgb(51, 65, 85)
                 : Color.FromArgb(248, 250, 252);
             grid.ColumnHeadersDefaultCellStyle.ForeColor = primary;
+            grid.AlternatingRowsDefaultCellStyle.BackColor = dark
+                ? Color.FromArgb(36, 49, 68) : Color.FromArgb(250, 252, 255);
             grid.DefaultCellStyle.BackColor = surface;
             grid.DefaultCellStyle.ForeColor = primary;
             grid.DefaultCellStyle.SelectionBackColor = dark
@@ -2981,6 +3198,11 @@ internal sealed class MainForm : Form
             modernPanel.EdgeColor = border;
             modernPanel.Invalidate();
         }
+        else if (control is Form or TabPage or NumericUpDown or ListBox)
+        {
+            control.BackColor = control is Form ? background : surface;
+            control.ForeColor = primary;
+        }
         else if (control is TextBoxBase textBox)
         {
             textBox.BackColor = surface;
@@ -2993,7 +3215,14 @@ internal sealed class MainForm : Form
         }
         else if (control is Button button && control is not ReaLTaiizor.Controls.HopeButton)
         {
-            if (button.FlatStyle != FlatStyle.System)
+            if (button.Tag as string == "primary")
+            {
+                button.BackColor = Color.FromArgb(27, 91, 177);
+                button.ForeColor = Color.White;
+                button.FlatAppearance.MouseOverBackColor = Color.FromArgb(21, 73, 147);
+                button.FlatAppearance.BorderSize = 0;
+            }
+            else if (button.FlatStyle != FlatStyle.System)
             {
                 button.BackColor = dark ? Color.FromArgb(51, 65, 85) : Color.White;
                 button.ForeColor = primary;
@@ -3084,7 +3313,7 @@ internal sealed class MainForm : Form
             Padding = Padding.Empty,
             BackColor = Color.FromArgb(245, 247, 250)
         };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 138));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 160));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var actionsCard = new Panel
@@ -3106,38 +3335,32 @@ internal sealed class MainForm : Form
             BackColor = Color.White
         };
 
-        ConfigureButton(_refreshButton, "بروزرسانی", async (_, _) => await RefreshAllAsync());
-        ConfigureButton(_addButton, "افزودن دستی", async (_, _) => await AddDatabaseAsync());
-        ConfigureButton(_discoverButton, "شناسایی دیتابیس‌ها", async (_, _) => await DiscoverDatabasesAsync());
-        ConfigureButton(_editButton, "ویرایش", async (_, _) => await EditSelectedAsync());
-        ConfigureButton(_deleteButton, "حذف", async (_, _) => await DeleteSelectedAsync());
-        ConfigureButton(_testButton, "تست اتصال", async (_, _) => await TestSelectedAsync());
-        ConfigureButton(_backupButton, "بکاپ انتخاب‌شده‌ها", async (_, _) => await BackupSelectedAsync());
+        ConfigureButton(_refreshButton, "تازه‌سازی", async (_, _) => await RefreshAllAsync());
+        ConfigureButton(_discoverButton, "اتصال به سرور", async (_, _) => await DiscoverDatabasesAsync());
+        ConfigureButton(_editButton, "ویرایش و زمان‌بندی", async (_, _) => await EditSelectedAsync());
+        ConfigureButton(_testButton, "بررسی اتصال", async (_, _) => await TestSelectedAsync());
+        ConfigureButton(_backupButton, "بکاپ موارد تیک‌خورده", async (_, _) => await BackupSelectedAsync());
+        _backupButton.Tag = "primary";
         ConfigureButton(_detailsButton, "جزئیات", async (_, _) => await ShowSelectedDatabaseDetailsAsync());
-        ConfigureButton(_mobileConnectionButton, "اتصال موبایل", (_, _) => ShowMobileConnection());
-        ConfigureButton(_updateButton, "بررسی بروزرسانی", async (_, _) => await CheckForUpdatesAsync(silent: false));
-
-        var storageButton = new Button();
-        ConfigureButton(storageButton, "پشتیبان و محل دریافت", (_, _) =>
+        var menu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
+        menu.Items.Add("افزودن دستی دیتابیس", null, async (_, _) => await AddDatabaseAsync());
+        menu.Items.Add("تنظیم نسخه دوم بکاپ", null, (_, _) =>
         {
             using var dialog = new ReplicaSetupForm(_api);
             dialog.ShowDialog(this);
         });
-
-        actions.Controls.Add(storageButton);
-        actions.Controls.AddRange(
-        [
-            _backupButton,
-            _detailsButton,
-            _testButton,
-            _deleteButton,
-            _editButton,
-            _discoverButton,
-            _addButton,
-            _refreshButton,
-            _mobileConnectionButton,
-            _updateButton
-        ]);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("حذف اتصال ردیف جاری…", null, async (_, _) => await DeleteSelectedAsync());
+        menu.Opening += (_, _) =>
+        {
+            menu.RightToLeft = UiText.IsPersian(_settings.Language) ? RightToLeft.Yes : RightToLeft.No;
+            foreach (ToolStripItem item in menu.Items) item.Text = UiText.Current(item.Text ?? "");
+        };
+        _moreButton.Disposed += (_, _) => menu.Dispose();
+        ConfigureButton(_moreButton, "بیشتر ▾", (_, _) => menu.Show(_moreButton, 0, _moreButton.Height));
+        _findDatabase.TextChanged += (_, _) => FilterDatabases();
+        actions.Controls.AddRange([_backupButton, _discoverButton, _editButton, _testButton,
+            _detailsButton, _moreButton, _refreshButton, _findDatabase]);
         actionsCard.Controls.Add(actions);
         root.Controls.Add(actionsCard, 0, 0);
 
@@ -3152,6 +3375,18 @@ internal sealed class MainForm : Form
         root.Controls.Add(gridCard, 0, 1);
 
         return root;
+    }
+
+    private void FilterDatabases()
+    {
+        var query = _findDatabase.Text.Trim();
+        foreach (DataGridViewRow row in _grid.Rows)
+        {
+            var match = query.Length == 0 || new[] { "Name", "Server", "Database" }.Any(column =>
+                Convert.ToString(row.Cells[column].Value)?.Contains(query, StringComparison.OrdinalIgnoreCase) == true);
+            if (!match) row.Selected = false;
+            row.Visible = match;
+        }
     }
 
     private void ConfigureDatabaseGrid()
@@ -3191,6 +3426,18 @@ internal sealed class MainForm : Form
             ThreeState = false,
             ReadOnly = false
         });
+        _grid.Columns.Add(new DataGridViewButtonColumn { Name = "Favorite", HeaderText = "★", FillWeight = 42 });
+        _grid.CellContentClick += (_, e) =>
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex != _grid.Columns["Favorite"]!.Index) return;
+            var row = _grid.Rows[e.RowIndex];
+            if (row.Tag is not Guid id) return;
+            try
+            {
+                row.Cells["Favorite"].Value = DatabaseFavorites.Toggle(id) ? "★" : "☆";
+            }
+            catch (Exception ex) { ShowError(ex); }
+        };
         _grid.Columns.Add("Name", "نام");
         _grid.Columns.Add("Server", "سرور");
         _grid.Columns.Add("Database", "دیتابیس");
@@ -3202,9 +3449,19 @@ internal sealed class MainForm : Form
         _grid.Columns.Add("BackupSize", "حجم");
         _grid.Columns.Add("Enabled", "فعال");
 
+        foreach (DataGridViewColumn column in _grid.Columns)
+            column.MinimumWidth = LogicalToDeviceUnits(column.Name switch
+            {
+                "Name" or "Server" or "Database" or "Schedule" => 126,
+                "LastBackup" => 158,
+                "Favorite" => 44,
+                "Enabled" or "Selected" => 65,
+                _ => 86
+            });
+
         _grid.CellDoubleClick += async (_, e) =>
         {
-            if (e.RowIndex >= 0 && _grid.Rows[e.RowIndex].Tag is Guid id)
+            if (e.RowIndex >= 0 && e.ColumnIndex != _grid.Columns["Selected"]!.Index && e.ColumnIndex != _grid.Columns["Favorite"]!.Index && _grid.Rows[e.RowIndex].Tag is Guid id)
                 await ShowDatabaseDetailsAsync(id);
         };
     }
@@ -3216,6 +3473,7 @@ internal sealed class MainForm : Form
             Text = text,
             AutoSize = true,
             Height = 40,
+            Tag = primary ? "primary" : null,
             MinimumSize = new Size(92, 40),
             Padding = new Padding(14, 3, 14, 3),
             FlatStyle = FlatStyle.Flat,
@@ -3274,7 +3532,15 @@ internal sealed class MainForm : Form
             var alertsTask = _api.GetAlertsAsync(includeRead: false);
             var chartDays = _chartRange.SelectedIndex == 0 ? 7 : 30;
             var statsTask = _api.GetDashboardStatsAsync(chartDays);
-            await Task.WhenAll(dashboardTask, databasesTask, overviewsTask, statsTask, alertsTask);
+            try
+            {
+                await Task.WhenAll(dashboardTask, databasesTask, overviewsTask, statsTask, alertsTask);
+            }
+            catch when (dashboardTask.IsCompletedSuccessfully && databasesTask.IsCompletedSuccessfully)
+            {
+                // A failed chart or alert fetch should not suppress the working dashboard.
+            }
+            if (IsDisposed) return;
 
             var dashboard = await dashboardTask;
             if (dashboard is not null)
@@ -3282,11 +3548,11 @@ internal sealed class MainForm : Form
                 var agentHealthy = dashboard.Status.Equals("healthy", StringComparison.OrdinalIgnoreCase);
                 var protectionHealthy = dashboard.ProtectionStatus.Equals("healthy", StringComparison.OrdinalIgnoreCase);
 
-                _agentStatus.Text = agentHealthy
+                _agentStatus.Text = UiText.Current(agentHealthy
                     ? protectionHealthy
-                        ? "● Agent فعال • حفاظت سالم"
-                        : "● Agent فعال • نیاز به بررسی"
-                    : "● Agent مشکل دارد";
+                        ? "● سرویس فعال • حفاظت سالم"
+                        : "● سرویس فعال • نیاز به بررسی"
+                    : "● سرویس مشکل دارد");
 
                 _agentStatus.ForeColor = !agentHealthy
                     ? Color.FromArgb(190, 65, 65)
@@ -3294,11 +3560,12 @@ internal sealed class MainForm : Form
                         ? Color.FromArgb(42, 145, 96)
                         : Color.FromArgb(190, 125, 35);
 
-                _sidebarAgentStatus.Text = agentHealthy
+                _sidebarAgentStatus.Tag = !agentHealthy ? (bool?)false : protectionHealthy ? (bool?)true : null;
+                _sidebarAgentStatus.Text = UiText.Current(agentHealthy
                     ? protectionHealthy
-                        ? "● Agent Online"
-                        : "▲ Agent Attention"
-                    : "● Agent Offline";
+                        ? "● سرویس فعال"
+                        : "▲ نیاز به بررسی"
+                    : "● سرویس پاسخ نمی‌دهد");
 
                 _sidebarAgentStatus.ForeColor = !agentHealthy
                     ? Color.FromArgb(185, 28, 28)
@@ -3320,30 +3587,42 @@ internal sealed class MainForm : Form
                 RenderDashboard(dashboard);
             }
 
-            var stats = await statsTask;
+            var stats = statsTask.IsCompletedSuccessfully ? await statsTask : null;
             if (stats is not null)
                 RenderDashboardCharts(stats);
 
-            var alertSummary = await alertsTask;
-            UpdateAlertNavigationBadge(alertSummary?.UnreadCount ?? 0);
-            NotifyNewAlerts(alertSummary);
+            if (alertsTask.IsCompletedSuccessfully)
+            {
+                var alertSummary = await alertsTask;
+                UpdateAlertNavigationBadge(alertSummary?.UnreadCount ?? 0);
+                NotifyNewAlerts(alertSummary);
+            }
 
             var databases = await databasesTask;
-            var overviews = (await overviewsTask).ToDictionary(x => x.Id);
+            SetConnections(databases);
+            var overviews = overviewsTask.IsCompletedSuccessfully
+                ? (await overviewsTask).ToDictionary(x => x.Id)
+                : new Dictionary<Guid, DatabaseOverviewResponse>();
+            var favorites = DatabaseFavorites.Load();
+            var focused = _grid.CurrentRow?.Tag as Guid?;
+            var marked = _grid.Rows.Cast<DataGridViewRow>()
+                .Where(row => row.Tag is Guid && row.Cells["Selected"].Value is true)
+                .Select(row => (Guid)row.Tag!).ToHashSet();
             _grid.Rows.Clear();
 
-            foreach (var db in databases)
+            foreach (var db in databases.OrderByDescending(x => favorites.Contains(x.Id)))
             {
                 overviews.TryGetValue(db.Id, out var overview);
                 var rowIndex = _grid.Rows.Add(
-                    false,
+                    marked.Contains(db.Id),
+                    favorites.Contains(db.Id) ? "★" : "☆",
                     db.Name,
                     db.Port is > 0 ? $"{db.Host}:{db.Port}" : db.Host,
                     db.DatabaseName,
                     ScheduleEditor.FormatCron(db.Policy?.ScheduleCron),
                     db.Policy is null ? "-" : $"{db.Policy.MaxLocalBackups} فایل",
                     db.Policy?.VerifyAfterBackup == true ? "بله" : "خیر",
-                    overview?.IsProtected == true ? "سالم" : "نیاز به بررسی",
+                    overview is null ? "نامشخص" : overview.IsProtected ? "سالم" : "نیاز به بررسی",
                     overview?.LatestBackupAtUtc is DateTime lastBackup
                         ? FormatDashboardTime(lastBackup)
                         : "—",
@@ -3351,6 +3630,7 @@ internal sealed class MainForm : Form
                     db.IsEnabled ? "بله" : "خیر");
 
                 _grid.Rows[rowIndex].Tag = db.Id;
+                if (db.Id == focused) _grid.CurrentCell = _grid.Rows[rowIndex].Cells["Name"];
                 foreach (DataGridViewCell cell in _grid.Rows[rowIndex].Cells)
                 {
                     if (cell.OwningColumn.Name != "Selected")
@@ -3358,13 +3638,24 @@ internal sealed class MainForm : Form
                 }
             }
 
-            _lastRefresh.Text = $"آخرین بروزرسانی: {DateTime.Now:HH:mm:ss}";
+            FilterDatabases();
+            if (IsOdinDarkTheme) { StyleDark(_attentionList); StyleDark(_activityList); }
+            _lastRefresh.Text = statsTask.IsCompletedSuccessfully && alertsTask.IsCompletedSuccessfully && overviewsTask.IsCompletedSuccessfully
+                ? UiText.IsPersian(_settings.Language) ? $"آخرین بروزرسانی • {DateTime.Now:HH:mm:ss}" : $"Updated • {DateTime.Now:HH:mm:ss}"
+                : UiText.Current("بعضی بخش‌ها به‌روز نشدند • F5");
         }
         catch (Exception ex)
         {
-            _agentStatus.Text = "● Agent در دسترس نیست";
+            if (IsDisposed) return;
+            _timing.Text = UiText.Current("دریافت وضعیت کامل نشد. اطلاعات قبلی ممکن است قدیمی باشند.");
+            _sqlSummary.Text = SetupWizard.Guidance(ex).Split('\n')[0].Trim();
+            _firstStep.Text = UiText.Current("عیب‌یابی سرویس");
+            _knownDatabases = [];
+            _checkSql.Enabled = false;
+            _agentStatus.Text = UiText.Current("● خطا در دریافت وضعیت");
             _agentStatus.ForeColor = Color.FromArgb(190, 65, 65);
-            _sidebarAgentStatus.Text = "● Agent Offline";
+            _sidebarAgentStatus.Tag = false;
+            _sidebarAgentStatus.Text = UiText.Current("● مشکل ارتباط");
             _sidebarAgentStatus.ForeColor = Color.FromArgb(245, 135, 135);
             _trayIcon.Text = "OdinVault • Agent Offline";
 
@@ -3373,7 +3664,7 @@ internal sealed class MainForm : Form
         }
         finally
         {
-            SetBusy(false);
+            if (!IsDisposed) SetBusy(false);
             _refreshAllInProgress = false;
         }
     }
@@ -3398,11 +3689,14 @@ internal sealed class MainForm : Form
             _currentDetailsDatabaseId = id;
             _pageTitle.Text = $"جزئیات {details.Database.Name}";
 
-            foreach (var item in _navigationButtons)
-                item.Value.BackColor = Color.FromArgb(27, 35, 48);
+            _currentPageKey = "databases";
+            _pageHint.Text = "آخرین بکاپ‌ها، اطلاعات اتصال و برنامه زمانی این دیتابیس";
+            _viewport.AutoScrollPosition = Point.Empty;
+            SizeContent();
 
             _contentHost.Controls.Clear();
             _contentHost.Controls.Add(BuildDatabaseDetailsPage(details));
+            ApplyTheme();
         }
         catch (Exception ex)
         {
@@ -3652,7 +3946,7 @@ internal sealed class MainForm : Form
         grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(241, 244, 248);
         grid.Columns.Add("Date", "زمان");
         grid.Columns.Add("Status", "وضعیت");
-        grid.Columns.Add("Verify", "Verify");
+        grid.Columns.Add("Verify", "سلامت");
         grid.Columns.Add("Size", "حجم");
         grid.Columns.Add("Duration", "مدت");
         grid.Columns.Add("Local", "Local");
@@ -3669,7 +3963,7 @@ internal sealed class MainForm : Form
                 FormatVerificationStatus(backup.VerificationStatus),
                 FormatBytes(backup.SizeBytes),
                 duration,
-                backup.LocalFileAvailable ? "موجود" : "حذف‌شده");
+                backup.LocalFileAvailable ? "موجود" : "ناموجود");
         }
 
         card.Controls.Add(grid, 0, 1);
@@ -3862,9 +4156,9 @@ internal sealed class MainForm : Form
             this,
             $"«{name}» از OdinVault حذف شود؟{Environment.NewLine}{Environment.NewLine}" +
             "تنظیمات و تاریخچه OdinVault حذف می‌شود، اما فایل‌های بکاپ موجود روی دیسک نگه داشته می‌شوند.",
-            "حذف دیتابیس",
+            "حذف اتصال دیتابیس",
             MessageBoxButtons.YesNo,
-            MessageBoxIcon.Warning);
+            MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
 
         if (answer != DialogResult.Yes)
             return;
@@ -3906,12 +4200,17 @@ internal sealed class MainForm : Form
         }
     }
 
+    private bool _updating;
+
     private async Task CheckForUpdatesAsync(bool silent)
     {
+        if (_updating || IsDisposed) return;
+        _updating = true;
         _updateButton.Enabled = false;
         try
         {
             var update = await _updates.CheckAsync();
+            if (IsDisposed) return;
 
             if (!update.IsUpdateAvailable)
             {
@@ -3946,11 +4245,13 @@ internal sealed class MainForm : Form
 
             var progress = new Progress<UpdateDownloadProgress>(value =>
             {
+                if (IsDisposed || progressDialog.IsDisposed) return;
                 _updateButton.Text = $"دانلود بروزرسانی {value.Percent}%";
                 progressDialog.Report(value);
             });
 
             var installer = await _updates.DownloadInstallerAsync(update, progress);
+            if (IsDisposed) return;
             progressDialog.MarkCompleted();
 
             OdinDialog.Show(
@@ -3965,11 +4266,12 @@ internal sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            if (!silent)
+            if (!silent && !IsDisposed)
                 ShowError(ex);
         }
         finally
         {
+            _updating = false;
             if (!IsDisposed)
             {
                 _updateButton.Text = "بررسی بروزرسانی";
@@ -3989,7 +4291,7 @@ internal sealed class MainForm : Form
 
         var selected = _grid.Rows
             .Cast<DataGridViewRow>()
-            .Where(r => r.Tag is Guid)
+            .Where(r => r.Visible && r.Tag is Guid)
             .Where(r => Convert.ToBoolean(r.Cells["Selected"].Value ?? false))
             .Select(r => new
             {
@@ -4011,7 +4313,8 @@ internal sealed class MainForm : Form
 
         var answer = OdinDialog.Show(
             this,
-            $"برای {selected.Count} دیتابیس انتخاب‌شده همین حالا بکاپ گرفته شود؟",
+            $"برای {selected.Count} دیتابیس تیک‌خورده در فهرست فعلی بکاپ گرفته شود؟\r\n" +
+            string.Join("، ", selected.Take(5).Select(x => x.Name)) + (selected.Count > 5 ? " …" : ""),
             "OdinVault",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Question);
@@ -4032,6 +4335,8 @@ internal sealed class MainForm : Form
                     _backupButton.Text = $"در حال بکاپ {succeeded + errors.Count + 1} از {selected.Count}";
                     await _api.RunBackupAsync(db.Id, progress: new Progress<string>(text => { if (!IsDisposed) _agentStatus.Text = $"{db.Name}: {text}"; }));
                     succeeded++;
+                    foreach (DataGridViewRow row in _grid.Rows)
+                        if (Equals(row.Tag, db.Id)) row.Cells["Selected"].Value = false;
                 }
                 catch (Exception ex)
                 {
@@ -4056,7 +4361,7 @@ internal sealed class MainForm : Form
         }
         finally
         {
-            _backupButton.Text = "بکاپ انتخاب‌شده‌ها";
+            _backupButton.Text = UiText.Current("بکاپ موارد تیک‌خورده");
             SetBusy(false);
         }
     }
@@ -4080,23 +4385,20 @@ internal sealed class MainForm : Form
         Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
         if (!busy)
             Cursor.Current = Cursors.Default;
-        _refreshButton.Enabled = !busy;
-        _addButton.Enabled = !busy;
+        _moreButton.Enabled = _refreshButton.Enabled = !busy;
         _discoverButton.Enabled = !busy;
         _editButton.Enabled = !busy;
-        _deleteButton.Enabled = !busy;
         _testButton.Enabled = !busy;
         _backupButton.Enabled = !busy;
         _detailsButton.Enabled = !busy;
-        _mobileConnectionButton.Enabled = !busy;
-        _updateButton.Enabled = !busy;
+        _updateButton.Enabled = !busy && !_updating;
     }
 
     private void ShowError(Exception ex)
     {
         OdinDialog.Show(
             this,
-            ex.Message,
+            SetupWizard.Guidance(ex),
             "خطای OdinVault",
             MessageBoxButtons.OK,
             MessageBoxIcon.Error);
@@ -4107,7 +4409,7 @@ internal sealed class EditDatabaseForm : Form
 {
     private readonly TextBox _name = new();
     private readonly TextBox _host = new();
-    private readonly NumericUpDown _port = new() { Minimum = 1, Maximum = 65535 };
+    private readonly NumericUpDown _port = new() { Minimum = 0, Maximum = 65535 };
     private readonly TextBox _database = new();
     private readonly TextBox _username = new();
     private readonly TextBox _password = new() { UseSystemPasswordChar = true };
@@ -4115,8 +4417,8 @@ internal sealed class EditDatabaseForm : Form
     private readonly TextBox _backupDirectory = new();
     private readonly NumericUpDown _maxBackups = new() { Minimum = 1, Maximum = 1000 };
     private readonly ScheduleEditor _schedule = new();
-    private readonly CheckBox _trustCertificate = new() { Text = "Trust Server Certificate", AutoSize = true };
-    private readonly CheckBox _verify = new() { Text = "Verify بعد از بکاپ", AutoSize = true };
+    private readonly CheckBox _trustCertificate = new() { Text = "اعتماد به گواهی بدون اعتبارسنجی", AutoSize = true };
+    private readonly CheckBox _verify = new() { Text = "بررسی سلامت بکاپ", AutoSize = true };
     private readonly CheckBox _enabled = new() { Text = "فعال", AutoSize = true };
 
     public UpdateDatabaseRequest? DatabaseRequest { get; private set; }
@@ -4134,9 +4436,11 @@ internal sealed class EditDatabaseForm : Form
         RightToLeft = RightToLeft.Yes;
         RightToLeftLayout = true;
 
+        _clearPassword.Enabled = database.HasPassword;
+        _clearPassword.CheckedChanged += (_, _) => _password.Enabled = !_clearPassword.Checked;
         _name.Text = database.Name;
         _host.Text = database.Host;
-        _port.Value = Math.Clamp(database.Port ?? 1433, 1, 65535);
+        _port.Value = Math.Clamp(database.Port ?? 0, 0, 65535);
         _database.Text = database.DatabaseName;
         _username.Text = database.Username;
         _trustCertificate.Checked = database.TrustServerCertificate;
@@ -4151,7 +4455,7 @@ internal sealed class EditDatabaseForm : Form
         }
         else
         {
-            _backupDirectory.Text = @"D:\Backups\OdinVault";
+            _backupDirectory.Text = SetupWizard.LocalFolder;
             _maxBackups.Value = 7;
             _verify.Checked = true;
         }
@@ -4175,11 +4479,11 @@ internal sealed class EditDatabaseForm : Form
 
         AddField(panel, 0, "نام نمایشی", _name);
         AddField(panel, 1, "SQL Server", _host);
-        AddField(panel, 2, "Port", _port);
+        AddField(panel, 2, "پورت (۰ خودکار)", _port);
         AddField(panel, 3, "نام دیتابیس", _database);
-        AddField(panel, 4, "Username", _username);
-        AddField(panel, 5, hasPassword ? "Password (خالی = بدون تغییر)" : "Password", _password);
-        AddField(panel, 6, "پوشه اصلی بکاپ‌ها", _backupDirectory);
+        AddField(panel, 4, "کاربر SQL (اختیاری)", _username);
+        AddField(panel, 5, hasPassword ? "رمز (خالی بماند تا تغییر نکند)" : "رمز SQL", _password);
+        AddField(panel, 6, "پوشه اصلی بکاپ‌ها", UiLayout.FolderInput(_backupDirectory));
         AddField(panel, 7, "تعداد نگهداری", _maxBackups);
         AddField(panel, 8, "زمان‌بندی", _schedule, 175);
 
@@ -4189,7 +4493,8 @@ internal sealed class EditDatabaseForm : Form
             FlowDirection = FlowDirection.RightToLeft,
             AutoSize = true
         };
-        checks.Controls.AddRange([_enabled, _verify, _trustCertificate, _clearPassword]);
+        checks.Controls.AddRange([_enabled, _verify]);
+        UiLayout.AdvancedOptions(checks, _trustCertificate, _clearPassword);
         panel.Controls.Add(checks, 0, 9);
         panel.SetColumnSpan(checks, 2);
 
@@ -4239,13 +4544,17 @@ internal sealed class EditDatabaseForm : Form
             return;
         }
 
+        if (_clearPassword.Checked && !OdinDialog.Confirm(this,
+            "رمز ذخیره‌شده حذف شود؟ اگر اتصال به این رمز نیاز داشته باشد، بکاپ بعدی انجام نمی‌شود."))
+            return;
+
         DatabaseRequest = new UpdateDatabaseRequest(
             _name.Text.Trim(),
             _host.Text.Trim(),
-            (int)_port.Value,
+            _port.Value == 0 ? null : (int)_port.Value,
             _database.Text.Trim(),
             NullIfWhiteSpace(_username.Text),
-            string.IsNullOrWhiteSpace(_password.Text) ? null : _password.Text,
+            _clearPassword.Checked || string.IsNullOrWhiteSpace(_password.Text) ? null : _password.Text,
             _clearPassword.Checked,
             _trustCertificate.Checked,
             _enabled.Checked);
@@ -4292,15 +4601,15 @@ internal sealed class AddDatabaseForm : Form
 {
     private readonly TextBox _name = new();
     private readonly TextBox _host = new() { Text = "localhost" };
-    private readonly NumericUpDown _port = new() { Minimum = 1, Maximum = 65535, Value = 1433 };
+    private readonly NumericUpDown _port = new() { Minimum = 0, Maximum = 65535, Value = 1433 };
     private readonly TextBox _database = new();
     private readonly TextBox _username = new();
     private readonly TextBox _password = new() { UseSystemPasswordChar = true };
-    private readonly TextBox _backupDirectory = new() { Text = @"D:\Backups\OdinVault" };
+    private readonly TextBox _backupDirectory = new() { Text = SetupWizard.LocalFolder };
     private readonly NumericUpDown _maxBackups = new() { Minimum = 1, Maximum = 1000, Value = 7 };
     private readonly ScheduleEditor _schedule = new();
-    private readonly CheckBox _trustCertificate = new() { Text = "Trust Server Certificate", Checked = true, AutoSize = true };
-    private readonly CheckBox _verify = new() { Text = "Verify بعد از بکاپ", Checked = true, AutoSize = true };
+    private readonly CheckBox _trustCertificate = new() { Text = "اعتماد به گواهی بدون اعتبارسنجی", Checked = false, AutoSize = true };
+    private readonly CheckBox _verify = new() { Text = "بررسی سلامت بکاپ", Checked = true, AutoSize = true };
     private readonly CheckBox _enabled = new() { Text = "فعال", Checked = true, AutoSize = true };
 
     public CreateDatabaseRequest? Request { get; private set; }
@@ -4329,11 +4638,11 @@ internal sealed class AddDatabaseForm : Form
 
         AddField(panel, 0, "نام نمایشی", _name);
         AddField(panel, 1, "SQL Server", _host);
-        AddField(panel, 2, "Port", _port);
+        AddField(panel, 2, "پورت (۰ خودکار)", _port);
         AddField(panel, 3, "نام دیتابیس", _database);
-        AddField(panel, 4, "Username", _username);
-        AddField(panel, 5, "Password", _password);
-        AddField(panel, 6, "پوشه اصلی بکاپ‌ها", _backupDirectory);
+        AddField(panel, 4, "کاربر SQL (اختیاری)", _username);
+        AddField(panel, 5, "رمز SQL", _password);
+        AddField(panel, 6, "پوشه اصلی بکاپ‌ها", UiLayout.FolderInput(_backupDirectory));
         AddField(panel, 7, "تعداد فایل محلی", _maxBackups);
         AddField(panel, 8, "زمان‌بندی", _schedule, 175);
 
@@ -4343,13 +4652,14 @@ internal sealed class AddDatabaseForm : Form
             FlowDirection = FlowDirection.RightToLeft,
             AutoSize = true
         };
-        checks.Controls.AddRange([_enabled, _verify, _trustCertificate]);
+        checks.Controls.AddRange([_enabled, _verify]);
+        UiLayout.AdvancedOptions(checks, _trustCertificate);
         panel.Controls.Add(checks, 0, 9);
         panel.SetColumnSpan(checks, 2);
 
         var note = new Label
         {
-            Text = "مسیر بکاپ از دید SQL Server است. اگر Agent و SQL Server روی یک ماشین هستند، مسیر محلی مثل D:\\Backups\\OdinVault مناسب است.",
+            Text = "برای SQL روی رایانه دیگر، مسیر مشترک قابل دسترسی برای هر دو سرویس را وارد کنید.",
             AutoSize = true,
             MaximumSize = new Size(520, 0),
             ForeColor = SystemColors.GrayText
@@ -4422,7 +4732,7 @@ internal sealed class AddDatabaseForm : Form
         Request = new CreateDatabaseRequest(
             _name.Text.Trim(),
             _host.Text.Trim(),
-            (int)_port.Value,
+            _port.Value == 0 ? null : (int)_port.Value,
             _database.Text.Trim(),
             NullIfWhiteSpace(_username.Text),
             NullIfWhiteSpace(_password.Text),

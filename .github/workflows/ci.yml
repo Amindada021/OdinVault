@@ -2,12 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, review/daily-improvements ]
   pull_request:
     branches: [ main ]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -32,6 +32,7 @@ jobs:
         run: dotnet build OdinVault.slnx --configuration Release --no-restore
 
   windows-installer:
+    needs: [build]
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
     steps:
@@ -91,27 +92,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish GitHub Release
-        if: github.ref == 'refs/heads/main'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $version = "${{ steps.version.outputs.version }}"
-          $tag = "v$version"
-          gh release view $tag --repo "${{ github.repository }}" 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "Release $tag already exists; skipping release creation."
-            exit 0
-          }
-
-          gh release create $tag "installer/output/OdinVault-Setup-v$version.exe" "installer/output/OdinVault-Setup-v$version.exe.sha256" `
-            --repo "${{ github.repository }}" `
-            --target "${{ github.sha }}" `
-            --title "OdinVault $tag" `
-            --generate-notes
-
-
   android-mobile:
     if: github.event_name != 'pull_request'
     needs: [build]
@@ -130,87 +110,45 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Check Android signing configuration
+        id: signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ODINVAULT_ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ODINVAULT_ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ODINVAULT_ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ODINVAULT_ANDROID_STORE_PASSWORD }}
+          EXPECTED: ${{ vars.ODINVAULT_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in ANDROID_KEYSTORE_B64 ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD ANDROID_STORE_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then missing+=("$name"); fi
+          done
+          expected=${EXPECTED//:/}
+          if [[ ! "$expected" =~ ^[a-fA-F0-9]{64}$ ]]; then missing+=("ODINVAULT_ANDROID_CERT_SHA256"); fi
+          if (( ${#missing[@]} )); then
+            echo "::warning::Missing or invalid signing configuration: ${missing[*]}"
+            if [[ "$GITHUB_REF" != "refs/heads/review/daily-improvements" ]]; then exit 1; fi
+            echo "mode=preview" >> "$GITHUB_OUTPUT"
+            echo "Android signing configuration incomplete. Building separate preview ID only." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "Android signing settings present. Certificate verification is still required." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Generate Android platform
         working-directory: mobile
         shell: bash
         run: |
-          flutter create --platforms=android --org com.odinvault --project-name odinvault_mobile .
+          flutter create --no-pub --platforms=android --org com.odinvault --project-name odinvault_mobile .
           rm -f test/widget_test.dart
-          cp platform_templates/MainActivity.kt android/app/src/main/kotlin/com/odinvault/odinvault_mobile/MainActivity.kt
-          cp platform_templates/BackupDownloadService.kt android/app/src/main/kotlin/com/odinvault/odinvault_mobile/BackupDownloadService.kt
-          cp -R platform_templates/res/* android/app/src/main/res/
-          python3 ../scripts/android_manifest.py configure android/app/src/main/AndroidManifest.xml
-          python3 - <<'PY'
-          from pathlib import Path
-          gradle = Path("android/app/build.gradle.kts")
-          gradle_text = gradle.read_text()
-          gradle_text = gradle_text.replace(
-              "compileOptions {\n        sourceCompatibility = JavaVersion.VERSION_17\n        targetCompatibility = JavaVersion.VERSION_17\n    }",
-              "compileOptions {\n        sourceCompatibility = JavaVersion.VERSION_17\n        targetCompatibility = JavaVersion.VERSION_17\n        isCoreLibraryDesugaringEnabled = true\n    }"
-          )
-          if "coreLibraryDesugaring(" not in gradle_text:
-              gradle_text = gradle_text.replace(
-                  "}\n\nflutter {",
-                  "}\n\ndependencies {\n    coreLibraryDesugaring(\"com.android.tools:desugar_jdk_libs:2.1.5\")\n}\n\nflutter {"
-              )
-          gradle.write_text(gradle_text)
-          PY
+          if [[ "${{ steps.signing.outputs.mode }}" == "preview" ]]; then
+            python3 ../scripts/prepare_android.py --preview
+          else
+            python3 ../scripts/prepare_android.py
+          fi
 
-      # Android release signing is temporarily disabled.
-      # - name: Configure Android release signing
-      # working-directory: mobile
-      # shell: bash
-      # env:
-      # ANDROID_KEYSTORE_B64: ${{ secrets.ODINVAULT_ANDROID_KEYSTORE_B64 }}
-      # ANDROID_KEY_ALIAS: ${{ secrets.ODINVAULT_ANDROID_KEY_ALIAS }}
-      # ANDROID_KEY_PASSWORD: ${{ secrets.ODINVAULT_ANDROID_KEY_PASSWORD }}
-      # ANDROID_STORE_PASSWORD: ${{ secrets.ODINVAULT_ANDROID_STORE_PASSWORD }}
-      # run: |
-      # set -euo pipefail
-      #
-      # for name in ANDROID_KEYSTORE_B64 ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD ANDROID_STORE_PASSWORD; do
-      # if [ -z "${!name:-}" ]; then
-      # echo "::error::Required GitHub secret $name is not configured."
-      # exit 1
-      # fi
-      # done
-      #
-      # printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > android/app/odinvault-release.jks
-      # chmod 600 android/app/odinvault-release.jks
-      #
-      # python3 - <<'PY'
-      # from pathlib import Path
-      #
-      # gradle = Path("android/app/build.gradle.kts")
-      # text = gradle.read_text()
-      #
-      # debug_line = 'signingConfig = signingConfigs.getByName("debug")'
-      # release_line = 'signingConfig = signingConfigs.getByName("release")'
-      # if debug_line not in text:
-      # raise SystemExit("Expected Flutter debug signing line was not found in build.gradle.kts")
-      #
-      # signing_config = '''
-      # signingConfigs {
-      # create("release") {
-      # keyAlias = System.getenv("ANDROID_KEY_ALIAS")
-      # keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
-      # storeFile = file("odinvault-release.jks")
-      # storePassword = System.getenv("ANDROID_STORE_PASSWORD")
-      # }
-      # }
-      #
-      # '''
-      #
-      # build_types = "    buildTypes {"
-      # if build_types not in text:
-      # raise SystemExit("buildTypes block was not found in build.gradle.kts")
-      #
-      # text = text.replace(build_types, signing_config + build_types, 1)
-      # text = text.replace(debug_line, release_line, 1)
-      # gradle.write_text(text)
-      # PY
-      #
-      #
       - name: Dependencies
         working-directory: mobile
         run: flutter pub get
@@ -223,15 +161,38 @@ jobs:
         working-directory: mobile
         run: flutter test
 
+      - name: Build separate preview APK
+        if: steps.signing.outputs.mode == 'preview'
+        working-directory: mobile
+        run: flutter build apk --release
+
       - name: Build Android APK
+        if: steps.signing.outputs.mode == 'release'
         working-directory: mobile
         shell: bash
         env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ODINVAULT_ANDROID_KEYSTORE_B64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ODINVAULT_ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ODINVAULT_ANDROID_KEY_PASSWORD }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ODINVAULT_ANDROID_STORE_PASSWORD }}
+          EXPECTED: ${{ vars.ODINVAULT_ANDROID_CERT_SHA256 }}
         run: |
           set -euo pipefail
+          for name in ANDROID_KEYSTORE_B64 ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD ANDROID_STORE_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then echo "::error::Missing $name"; exit 1; fi
+          done
+          umask 077
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/odinvault-release.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          unset ANDROID_KEYSTORE_B64
+          expected=${EXPECTED//:/}
+          keystore_digest=$(keytool -exportcert -keystore "$ANDROID_KEYSTORE_PATH" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_STORE_PASSWORD | sha256sum | awk '{print $1}')
+          if [[ "${keystore_digest,,}" != "${expected,,}" ]]; then
+            echo "::error::Keystore certificate SHA-256 $keystore_digest differs from configured fingerprint ${expected,,}."
+            exit 1
+          fi
+          echo "Keystore certificate SHA-256 matches configured fingerprint."
           for attempt in 1 2 3; do
             echo "Android release build attempt $attempt/3"
             if flutter build apk --release; then
@@ -255,24 +216,34 @@ jobs:
           "$APKANALYZER" manifest print mobile/build/app/outputs/flutter-apk/app-release.apk > mobile/release-manifest.xml
           python3 scripts/android_manifest.py validate mobile/release-manifest.xml
 
-      # Android release signature verification is temporarily disabled.
-      # - name: Verify Android release signature
-      # shell: bash
-      # run: |
-      # set -euo pipefail
-      # APKSIGNER="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)/apksigner"
-      # APK="mobile/build/app/outputs/flutter-apk/app-release.apk"
-      #
-      # "$APKSIGNER" verify --verbose --print-certs "$APK" | tee mobile/release-signature.txt
-      #
-      # if grep -qi "CN=Android Debug" mobile/release-signature.txt; then
-      # echo "::error::Release APK is signed with the Android debug certificate."
-      # exit 1
-      # fi
-      #
-      # grep -E "Signer #1 certificate SHA-256 digest:" mobile/release-signature.txt
-      #
-      #
+      - name: Verify application ID
+        shell: bash
+        run: |
+          actual=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id mobile/build/app/outputs/flutter-apk/app-release.apk)
+          expected=com.odinvault.odinvault_mobile
+          if [[ "${{ steps.signing.outputs.mode }}" == "preview" ]]; then expected="$expected.preview"; fi
+          test "$actual" = "$expected"
+
+      - name: Verify release signer
+        if: steps.signing.outputs.mode == 'release'
+        shell: bash
+        env:
+          EXPECTED: ${{ vars.ODINVAULT_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n1)
+          cert=$("$signer" verify --print-certs mobile/build/app/outputs/flutter-apk/app-release.apk)
+          # apksigner versions may describe signer SDK ranges differently.
+          # Print certificate metadata only (public information), never credentials.
+          printf '%s\n' "$cert"
+          digest=$(awk '/certificate SHA-256 digest:/ {print tolower($NF)}' <<< "$cert" | sort -u)
+          expected=${EXPECTED//:/}
+          if [[ ! "$digest" =~ ^[a-fA-F0-9]{64}$ || "$digest" != "${expected,,}" ]] || grep -qi 'CN=Android Debug' <<< "$cert"; then
+            echo "::error::APK certificate does not match configured fingerprint ${expected,,}."
+            exit 1
+          fi
+          echo "APK certificate SHA-256 verified: $digest"
+
       - name: Read versions
         id: versions
         shell: bash
@@ -294,38 +265,72 @@ jobs:
         shell: bash
         run: |
           MOBILE_VERSION="${{ steps.versions.outputs.mobile_version }}"
-          cp mobile/build/app/outputs/flutter-apk/app-release.apk "OdinVault-Mobile-v$MOBILE_VERSION.apk"
-          sha256sum "OdinVault-Mobile-v$MOBILE_VERSION.apk" > "OdinVault-Mobile-v$MOBILE_VERSION.apk.sha256"
+          name="OdinVault-Mobile-v$MOBILE_VERSION"
+          if [[ "${{ steps.signing.outputs.mode }}" == "preview" ]]; then name="$name-preview"; fi
+          cp mobile/build/app/outputs/flutter-apk/app-release.apk "$name.apk"
+          sha256sum "$name.apk" > "$name.apk.sha256"
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OdinVault-Mobile-v${{ steps.versions.outputs.mobile_version }}
+          name: OdinVault-Mobile-v${{ steps.versions.outputs.mobile_version }}${{ steps.signing.outputs.mode == 'preview' && '-preview' || '' }}
           path: |
-            OdinVault-Mobile-v${{ steps.versions.outputs.mobile_version }}.apk
-            OdinVault-Mobile-v${{ steps.versions.outputs.mobile_version }}.apk.sha256
+            OdinVault-Mobile-v${{ steps.versions.outputs.mobile_version }}*.apk
+            OdinVault-Mobile-v${{ steps.versions.outputs.mobile_version }}*.apk.sha256
           if-no-files-found: error
           retention-days: 30
 
-  attach-android-mobile:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: [android-mobile, windows-installer]
+  windows-arm64-preview:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/review/daily-improvements'
+    needs: [build]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Package native ARM64
+        shell: pwsh
+        run: ./scripts/package-windows-arm64.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OdinVault-Setup-arm64-preview
+          path: |
+            installer/output/OdinVault-Setup-arm64-v*.exe
+            installer/output/OdinVault-Setup-arm64-v*.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build, android-mobile, windows-installer]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
-      - name: Download Android artifact
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: OdinVault-Setup-v${{ needs.android-mobile.outputs.manager_version }}
+      - uses: actions/download-artifact@v4
         with:
           name: OdinVault-Mobile-v${{ needs.android-mobile.outputs.mobile_version }}
-
-      - name: Attach Android APK to OdinVault Release
+      - name: Publish both packages only after all checks
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.android-mobile.outputs.manager_version }}
+          MOBILE: ${{ needs.android-mobile.outputs.mobile_version }}
         run: |
-          TAG="v${{ needs.android-mobile.outputs.manager_version }}"
-          APK="OdinVault-Mobile-v${{ needs.android-mobile.outputs.mobile_version }}.apk"
-          SUM="$APK.sha256"
-
-          gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null
-          gh release upload "$TAG" "$APK" "$SUM" --clobber --repo "${{ github.repository }}"
-
+          set -euo pipefail
+          tag="v$VERSION"
+          setup="OdinVault-Setup-$tag.exe"
+          apk="OdinVault-Mobile-v$MOBILE.apk"
+          sha256sum --check "$setup.sha256" "$apk.sha256"
+          if gh release view "$tag" >/dev/null 2>&1 || gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "::notice::Existing version $tag left unchanged. Bump version before publishing."
+            exit 0
+          fi
+          gh release create "$tag" "$setup" "$setup.sha256" "$apk" "$apk.sha256" \
+            --target "$GITHUB_SHA" --title "OdinVault $tag" --generate-notes

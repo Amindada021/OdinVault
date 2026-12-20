@@ -6,8 +6,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     await MonitoringService.initialize();
-  } catch (e, stackTrace) {
-    debugPrint('OdinVault monitoring initialization failed: $e\n$stackTrace');
+  } catch (e) {
+    debugPrint('OdinVault monitoring initialization failed: ${e.runtimeType}');
   }
   runApp(const OdinVaultApp());
 }

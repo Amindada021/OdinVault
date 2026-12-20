@@ -21,10 +21,21 @@ public static class AgentApiKeyFactory
             var existing = File.ReadAllText(keyPath).Trim();
             if (!string.IsNullOrWhiteSpace(existing))
                 return new AgentApiKey(existing);
+            throw new InvalidDataException("Agent key file is empty. Restore the original key before starting the service.");
         }
 
         var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        File.WriteAllText(keyPath, key, Encoding.UTF8);
+        // Publish a complete new key without replacing a concurrent first launch's key.
+        var temp = keyPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, key, Encoding.UTF8);
+            File.Move(temp, keyPath, overwrite: false);
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
         return new AgentApiKey(key);
     }
 }

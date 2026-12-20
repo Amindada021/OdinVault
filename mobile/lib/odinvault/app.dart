@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:math';
 import 'backup_download.dart';
 import 'phone_backups_page.dart';
@@ -9,6 +10,7 @@ import 'package:odinvault_mobile/odinvault/monitoring_service.dart';
 import 'package:odinvault_mobile/odinvault/schedule_editor.dart';
 import 'package:odinvault_mobile/odinvault/server_store.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel, PlatformException, MissingPluginException;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -49,6 +51,63 @@ class OdinVaultApp extends StatelessWidget {
       );
 }
 
+// Only opaque identifiers go into preferences. Connection data stays in secure storage.
+mixin _QuickAccess<T extends StatefulWidget> on State<T> {
+  final _stars = <String>{};
+  String? _lastServer;
+  String get _group;
+  SharedPreferences? _prefs;
+
+  Future<void> _readStars() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      setState(() {
+        _prefs = prefs;
+        _stars.addAll(prefs.getStringList(_group) ?? const []);
+        _lastServer = prefs.getString('lastAgent');
+      });
+    } catch (_) {
+      // A preference failure must not block opening secure connections.
+    }
+  }
+
+  Future<void> _remember(String id) async {
+    if (_prefs == null) return;
+    setState(() => _lastServer = id);
+    try {
+      await _prefs!.setString('lastAgent', id);
+    } catch (_) {}
+  }
+
+  Widget _star(String id) => IconButton(
+    tooltip: _stars.contains(id) ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها',
+    icon: Icon(_stars.contains(id) ? Icons.star : Icons.star_border,
+        color: _stars.contains(id) ? Colors.amber.shade700 : null),
+    onPressed: _prefs == null ? null : () async {
+      setState(() {
+        if (!_stars.remove(id)) _stars.add(id);
+      });
+      try {
+        if (await _prefs!.setStringList(_group, _stars.toList())) return;
+      } catch (_) {}
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ذخیره علاقه‌مندی‌ها ناموفق بود.')));
+      }
+    },
+  );
+
+  List<E> _rank<E>(List<E> items, String Function(E) id, {bool recent = false}) {
+    final groups = List.generate(3, (_) => <E>[]);
+    for (final item in items) {
+      final key = id(item);
+      groups[recent && key == _lastServer ? 0 : _stars.contains(key) ? 1 : 2].add(item);
+    }
+    return groups.expand((group) => group).toList();
+  }
+}
+
 class ServersPage extends StatefulWidget {
   const ServersPage({super.key});
 
@@ -56,7 +115,9 @@ class ServersPage extends StatefulWidget {
   State<ServersPage> createState() => _ServersPageState();
 }
 
-class _ServersPageState extends State<ServersPage> {
+class _ServersPageState extends State<ServersPage> with _QuickAccess<ServersPage> {
+  @override
+  String get _group => 'starredAgents';
   final _store = OdinVaultServerStore();
   List<OdinVaultServer> _servers = [];
   final Map<String, bool?> _health = {};
@@ -68,6 +129,7 @@ class _ServersPageState extends State<ServersPage> {
   @override
   void initState() {
     super.initState();
+    unawaited(_readStars());
     MonitoringService.navigationTarget.addListener(_handleNotificationTarget);
     _reload();
     _loadMonitoringState();
@@ -131,6 +193,41 @@ class _ServersPageState extends State<ServersPage> {
     }
   }
 
+  Future<void> _lockSettings() async {
+    const bridge = MethodChannel('odinvault/files');
+    const choices = {-1: 'غیرفعال', 0: 'بلافاصله پس از خروج', 30: '۳۰ ثانیه',
+      60: '۱ دقیقه', 300: '۵ دقیقه', 900: '۱۵ دقیقه'};
+    try {
+      final current = await bridge.invokeMethod<int>('lockDelay');
+      if (!mounted) return;
+      if (current == -2) {
+        _lockMessage('این قابلیت به اندروید ۱۱ یا بالاتر نیاز دارد.');
+        return;
+      }
+      final next = await showDialog<int>(context: context, builder: (context) => SimpleDialog(
+        title: const Text('قفل خودکار OdinVault'),
+        children: [
+          const Padding(padding: EdgeInsets.symmetric(horizontal: 20), child: Text(
+            'ورود با بیومتریک قوی یا رمز دستگاه انجام می‌شود. زمان انتخابی برای بی‌کاری و بازگشت از پس‌زمینه است. دانلود و پایش ادامه دارند. با فعال‌سازی قفل، ثبت تصویر صفحه محدود می‌شود.')),
+          for (final item in choices.entries)
+            ListTile(title: Text(item.value), trailing: current == item.key ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(context, item.key)),
+        ],
+      ));
+      if (!mounted || next == null || next == current) return;
+      await bridge.invokeMethod<bool>('setLockDelay', {'seconds': next});
+      _lockMessage('قفل برنامه • ${choices[next]}');
+    } on PlatformException catch (e) {
+      _lockMessage(e.message ?? 'قفل دستگاه در دسترس نیست.');
+    } on MissingPluginException {
+      _lockMessage('قفل دستگاه در این نسخه در دسترس نیست.');
+    }
+  }
+
+  void _lockMessage(String text) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
   Future<void> _showMonitoringSettings() async {
     var enabled = _monitoringEnabled ?? await MonitoringService.isEnabled();
     var busy = false;
@@ -153,11 +250,19 @@ class _ServersPageState extends State<ServersPage> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('پایش پس‌زمینه'),
+          title: const Text('امنیت و پایش'),
           content: SingleChildScrollView(child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.fingerprint),
+                title: const Text('قفل برنامه و بیومتریک'),
+                trailing: const Icon(Icons.chevron_left),
+                onTap: _lockSettings,
+              ),
+              const Divider(),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 value: enabled,
@@ -249,48 +354,91 @@ class _ServersPageState extends State<ServersPage> {
     );
   }
 
-  Future<void> _reload() async {
+  Future<void>? _pendingReload;
+  bool _saving = false;
+
+  Future<void> _reload() {
+    if (_saving) return Future<void>.value();
+    return _pendingReload ??= _readServers().whenComplete(() {
+      _pendingReload = null;
+    });
+  }
+
+  Future<void> _readServers() async {
     try {
+      final before = _servers;
       final servers = await _store.load();
-      if (!mounted) return;
+      if (!mounted || _saving || !identical(before, _servers)) return;
       setState(() {
         _servers = servers;
+        _health.removeWhere((id, _) => !servers.any((server) => server.id == id));
         _loading = false;
         _error = null;
       });
-      await _checkAll();
-      await MonitoringService.refreshHistoryBadge();
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'خواندن اتصال‌های ذخیره‌شده ناموفق بود: $e';
+        _error = 'اتصال‌ها خوانده نشدند. برای جلوگیری از بازنویسی، افزودن اتصال موقتاً غیرفعال است.';
       });
+      return;
+    }
+    await _checkAll();
+    try {
+      await MonitoringService.refreshHistoryBadge();
+    } catch (_) {
+      // Notification history is independent of the secure server list.
     }
   }
 
+  Future<bool> _saveServers(List<OdinVaultServer> next) async {
+    if (!mounted || _loading || _error != null) return false;
+    if (_saving) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ذخیره قبلی هنوز تمام نشده است. دوباره تلاش کنید.')),
+      );
+      return false;
+    }
+    _saving = true;
+    try {
+      await _store.save(next);
+      return mounted;
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ذخیره تغییرات اتصال ناموفق بود. دوباره تلاش کنید.')),
+        );
+      }
+      return false;
+    } finally {
+      _saving = false;
+    }
+  }
+
+  final _probes = <String, Object>{};
+
+  Future<void> _probe(OdinVaultServer server) async {
+    final request = Object();
+    _probes[server.id] = request;
+    bool ok;
+    try {
+      ok = await OdinVaultApiClient(server, requestTimeout: const Duration(seconds: 8)).reachable();
+    } catch (_) {
+      ok = false;
+    }
+    if (!mounted || _probes[server.id] != request) return;
+    _probes.remove(server.id);
+    if (_servers.contains(server)) setState(() => _health[server.id] = ok);
+  }
+
   Future<void> _checkAll() async {
-    if (_checking || _servers.isEmpty) return;
+    if (!mounted || _checking || _servers.isEmpty) return;
     setState(() => _checking = true);
-
-    final results = await Future.wait(
-      _servers.map((server) async {
-        try {
-          final ok = await OdinVaultApiClient(server).reachable();
-          return MapEntry(server.id, ok);
-        } catch (_) {
-          return MapEntry(server.id, false);
-        }
-      }),
-    );
-
-    if (!mounted) return;
-    setState(() {
-      _health
-        ..clear()
-        ..addEntries(results);
-      _checking = false;
-    });
+    try {
+      await Future.wait(_servers.map(_probe));
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
   }
 
   Future<void> _add() async {
@@ -301,19 +449,11 @@ class _ServersPageState extends State<ServersPage> {
     if (server == null) return;
 
     final next = [..._servers, server];
-    try {
-      await _store.save(next);
-      if (!mounted) return;
-      setState(() {
-        _servers = next;
-        _health[server.id] = true;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('ذخیره اتصال ناموفق بود: $e')),
-      );
-    }
+    if (!await _saveServers(next) || !mounted) return;
+    setState(() {
+      _servers = next;
+      _health[server.id] = true;
+    });
   }
 
   Future<void> _edit(OdinVaultServer server) async {
@@ -326,21 +466,12 @@ class _ServersPageState extends State<ServersPage> {
     final next = _servers
         .map((x) => x.id == server.id ? updated : x)
         .toList();
-    try {
-      await _store.save(next);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('ذخیره تغییرات اتصال ناموفق بود: $e')),
-      );
-      return;
-    }
-    if (!mounted) return;
+    if (!await _saveServers(next) || !mounted) return;
     setState(() {
       _servers = next;
       _health[server.id] = null;
     });
-    await _checkAll();
+    await _probe(updated);
   }
 
   Future<void> _remove(OdinVaultServer server) async {
@@ -358,23 +489,17 @@ class _ServersPageState extends State<ServersPage> {
     if (answer != true) return;
 
     final next = _servers.where((x) => x.id != server.id).toList();
-    try {
-      await _store.save(next);
-      if (!mounted) return;
-      setState(() {
-        _servers = next;
-        _health.remove(server.id);
-      });
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('حذف اتصال ناموفق بود: $e')),
-      );
-    }
+    if (!await _saveServers(next) || !mounted) return;
+    setState(() {
+      _servers = next;
+      _health.remove(server.id);
+    });
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final ranked = _rank(_servers, (x) => x.id, recent: true);
+    return Scaffold(
         appBar: AppBar(
           title: const Text('OdinVault'),
           actions: [
@@ -433,7 +558,7 @@ class _ServersPageState extends State<ServersPage> {
               icon: const Icon(Icons.folder_copy_outlined),
             ),
             IconButton(
-              tooltip: 'پایش پس‌زمینه',
+              tooltip: 'امنیت و پایش پس‌زمینه',
               onPressed: _showMonitoringSettings,
               icon: Icon(
                 _monitoringEnabled == false
@@ -448,7 +573,7 @@ class _ServersPageState extends State<ServersPage> {
             ),
           ],
         ),
-        floatingActionButton: FloatingActionButton.extended(
+        floatingActionButton: _loading || _error != null ? null : FloatingActionButton.extended(
           onPressed: _add,
           icon: const Icon(Icons.add),
           label: const Text('افزودن Agent'),
@@ -517,20 +642,35 @@ class _ServersPageState extends State<ServersPage> {
                               );
                             }
 
-                            final server = _servers[i - 1];
+                            final server = ranked[i - 1];
                             final health = _health[server.id];
                             return Card(
                               clipBehavior: Clip.antiAlias,
                               child: InkWell(
-                                onTap: () => Navigator.push(
-                                  context,
-                                  MaterialPageRoute(builder: (_) => AgentPage(server: server)),
-                                ).then((_) => _checkAll()),
+                                onTap: () {
+                                  unawaited(_remember(server.id));
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(builder: (_) => AgentPage(server: server)),
+                                  ).then((_) { if (mounted) unawaited(_probe(server)); });
+                                },
                                 child: Padding(
                                   padding: const EdgeInsets.all(14),
                                   child: Row(
                                     children: [
-                                      CircleAvatar(
+                                      _star(server.id),
+                                      if (health == false)
+                                        IconButton(
+                                          tooltip: 'بررسی دوباره همین سرور',
+                                          icon: const Icon(Icons.refresh),
+                                          onPressed: () {
+                                            setState(() => _health[server.id] = null);
+                                            unawaited(_probe(server));
+                                          },
+                                        )
+                                      else
+                                        CircleAvatar(
+                                        radius: 15,
                                         child: Icon(
                                           health == true
                                               ? Icons.dns
@@ -544,17 +684,11 @@ class _ServersPageState extends State<ServersPage> {
                                         child: Column(
                                           crossAxisAlignment: CrossAxisAlignment.start,
                                           children: [
-                                            Row(
-                                              children: [
-                                                Expanded(
-                                                  child: Text(
-                                                    server.name,
+                                            Text(
+                                                    server.id == _lastServer ? '${server.name} • اخیر' : server.name,
                                                     style: Theme.of(context).textTheme.titleMedium,
-                                                  ),
-                                                ),
-                                                _ConnectionBadge(health: health),
-                                              ],
                                             ),
+                                            _ConnectionBadge(health: health),
                                             const SizedBox(height: 4),
                                             Directionality(
                                               textDirection: TextDirection.ltr,
@@ -599,6 +733,7 @@ class _ServersPageState extends State<ServersPage> {
                         ),
                       ),
       );
+  }
 }
 
 class NotificationHistoryPage extends StatefulWidget {
@@ -733,7 +868,7 @@ class AddServerDialog extends StatefulWidget {
   State<AddServerDialog> createState() => _AddServerDialogState();
 }
 
-class _AddServerDialogState extends State<AddServerDialog> {
+class _AddServerDialogState extends State<AddServerDialog> with WidgetsBindingObserver {
   late final name = TextEditingController(text: widget.server?.name ?? '');
   late final url = TextEditingController(text: widget.server?.baseUrl ?? 'http://');
   late final key = TextEditingController(text: widget.server?.apiKey ?? '');
@@ -742,7 +877,21 @@ class _AddServerDialogState extends State<AddServerDialog> {
   bool showKey = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && mounted && showKey) {
+      setState(() => showKey = false);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     name.dispose();
     url.dispose();
     key.dispose();
@@ -777,9 +926,29 @@ class _AddServerDialogState extends State<AddServerDialog> {
     );
 
     try {
-      if (!await OdinVaultApiClient(server).reachable()) {
+      final client = OdinVaultApiClient(server);
+      final previous = widget.server;
+      if (previous != null && previous.apiKey == server.apiKey &&
+          previous.baseUrl != server.baseUrl) {
+        final approved = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('آدرس اتصال تغییر کرده است'),
+            content: Text('کلید قبلی به این آدرس ارسال شود؟\n${server.baseUrl}'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('انصراف')),
+              FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('تأیید آدرس')),
+            ],
+          ),
+        );
+        if (!mounted || approved != true) return;
+      }
+      if (!await client.reachable()) {
         throw const OdinVaultApiException('اتصال به Agent برقرار نشد.');
       }
+      // The public health endpoint does not validate the supplied API key.
+      if (!mounted) return;
+      await client.databases();
       if (mounted) Navigator.pop(context, server);
     } catch (e) {
       if (mounted) setState(() => error = OdinVaultApiException.from(e).message);
@@ -790,6 +959,7 @@ class _AddServerDialogState extends State<AddServerDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+        scrollable: true,
         title: Text(widget.server == null ? 'افزودن OdinVault Agent' : 'ویرایش اتصال Agent'),
         content: SizedBox(
           width: 480,
@@ -806,16 +976,28 @@ class _AddServerDialogState extends State<AddServerDialog> {
               const SizedBox(height: 12),
               TextField(
                 controller: url,
+                enabled: !busy,
+                autocorrect: false,
+                enableSuggestions: false,
+                keyboardType: TextInputType.url,
+                onChanged: (_) => setState(() {}),
                 textDirection: TextDirection.ltr,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
+                  helperMaxLines: 3,
+                  helperText: url.text.trim().toLowerCase().startsWith('https://')
+                      ? null : 'HTTP رمزگذاری ندارد. فقط در شبکه مطمئن استفاده کنید.',
                   labelText: 'آدرس Agent',
                   hintText: 'http://192.168.1.10:5188',
-                  prefixIcon: Icon(Icons.link),
+                  prefixIcon: const Icon(Icons.link),
                 ),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: key,
+                enabled: !busy,
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
                 obscureText: !showKey,
                 textDirection: TextDirection.ltr,
                 decoration: InputDecoration(
@@ -857,7 +1039,9 @@ class AgentPage extends StatefulWidget {
   State<AgentPage> createState() => _AgentPageState();
 }
 
-class _AgentPageState extends State<AgentPage> {
+class _AgentPageState extends State<AgentPage> with _QuickAccess<AgentPage> {
+  @override
+  String get _group => 'starredDatabases.${widget.server.id}';
   late final OdinVaultApiClient api = OdinVaultApiClient(widget.server);
 
   List<OdinVaultDatabase>? databases;
@@ -865,6 +1049,14 @@ class _AgentPageState extends State<AgentPage> {
   OdinVaultDashboard? dashboard;
   OdinVaultAlerts? alerts;
   final Map<String, OdinVaultDatabaseOverview> databaseOverviews = {};
+  final databaseSearch = TextEditingController();
+
+  @override
+  void dispose() {
+    databaseSearch.dispose();
+    super.dispose();
+  }
+
   final Set<String> selectedDatabaseIds = {};
   String? error;
   bool refreshing = false;
@@ -876,15 +1068,25 @@ class _AgentPageState extends State<AgentPage> {
   @override
   void initState() {
     super.initState();
+    unawaited(_readStars());
     load();
   }
 
   Future<void> load() async {
+    if (!mounted) return;
     final generation = ++_loadGeneration;
     setState(() => refreshing = true);
     final sectionErrors = <String>[];
     try {
       final dbs = await api.databases();
+      if (!mounted || generation != _loadGeneration) return;
+      // Let users open a database while the dashboard sections are loading.
+      if (databases == null) {
+        setState(() {
+          databases = dbs;
+          error = null;
+        });
+      }
 
       var storageTargets = targets ?? const <OdinVaultStorageTarget>[];
       var dashboardValue = dashboard;
@@ -925,12 +1127,14 @@ class _AgentPageState extends State<AgentPage> {
         databaseOverviews
           ..clear()
           ..addEntries(overviewValues.map((x) => MapEntry(x.id, x)));
-        selectedDatabaseIds.removeWhere((id) => !dbs.any((db) => db.id == id));
+        if (selectedDatabaseIds.isNotEmpty) {
+          selectedDatabaseIds.retainAll(dbs.map((db) => db.id).toSet());
+        }
       });
     } catch (e) {
-      if (mounted) setState(() => error = OdinVaultApiException.from(e).message);
+      if (mounted && generation == _loadGeneration) setState(() => error = OdinVaultApiException.from(e).message);
     } finally {
-      if (mounted) setState(() => refreshing = false);
+      if (mounted && generation == _loadGeneration) setState(() => refreshing = false);
     }
   }
 
@@ -970,14 +1174,17 @@ class _AgentPageState extends State<AgentPage> {
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('بکاپ گروهی'),
-        content: Text('برای ${selected.length} دیتابیس انتخاب‌شده بکاپ گرفته شود؟'),
+        content: SingleChildScrollView(
+          child: Text('برای ${selected.length} دیتابیس انتخاب‌شده بکاپ گرفته شود؟\n\n'
+              '${selected.map((db) => "${db.name} (${db.host} / ${db.databaseName})").join("\n")}'),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('انصراف')),
           FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('شروع بکاپ')),
         ],
       ),
     );
-    if (answer != true) return;
+    if (!mounted || answer != true) return;
 
     setState(() {
       runningBatch = true;
@@ -1171,7 +1378,13 @@ class _AgentPageState extends State<AgentPage> {
 
   @override
   Widget build(BuildContext context) {
-    final dbs = databases;
+    final query = databaseSearch.text.trim().toLowerCase();
+    final dbs = query.isEmpty ? databases : databases?.where((db) =>
+        db.name.toLowerCase().contains(query) ||
+        db.databaseName.toLowerCase().contains(query) ||
+        db.host.toLowerCase().contains(query)).toList();
+    final allVisibleSelected = dbs != null && dbs.isNotEmpty &&
+        dbs.every((db) => selectedDatabaseIds.contains(db.id));
     final storageTargets = targets;
     final googleCount = storageTargets?.where((x) => x.type == 2 && x.isEnabled).length ?? 0;
 
@@ -1321,7 +1534,10 @@ class _AgentPageState extends State<AgentPage> {
                 color: Theme.of(context).colorScheme.errorContainer,
                 child: Padding(
                   padding: const EdgeInsets.all(12),
-                  child: Text(error!),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(error!),
+                    if (databases != null) const Text('برخی اطلاعات ممکن است مربوط به دریافت قبلی باشند.'),
+                  ]),
                 ),
               ),
             _DashboardOverviewCard(
@@ -1351,7 +1567,7 @@ class _AgentPageState extends State<AgentPage> {
             ),
             const SizedBox(height: 12),
             _AgentSummaryCard(
-              databaseCount: dbs?.length ?? 0,
+              databaseCount: databases?.length ?? 0,
               googleDriveCount: googleCount,
               selectedCount: selectedDatabaseIds.length,
               loading: dbs == null,
@@ -1364,20 +1580,19 @@ class _AgentPageState extends State<AgentPage> {
                 ),
                 if (dbs != null && dbs.isNotEmpty)
                   TextButton(
-                    onPressed: () {
+                    onPressed: runningBatch ? null : () {
                       setState(() {
-                        if (selectedDatabaseIds.length == dbs.length) {
-                          selectedDatabaseIds.clear();
+                        final ids = dbs.map((db) => db.id);
+                        if (allVisibleSelected) {
+                          selectedDatabaseIds.removeAll(ids);
                         } else {
-                          selectedDatabaseIds
-                            ..clear()
-                            ..addAll(dbs.map((x) => x.id));
+                          selectedDatabaseIds.addAll(ids);
                         }
                       });
                     },
-                    child: Text(
-                      selectedDatabaseIds.length == dbs.length ? 'لغو انتخاب همه' : 'انتخاب همه',
-                    ),
+                    child: Text(allVisibleSelected
+                        ? (query.isEmpty ? 'لغو انتخاب همه' : 'لغو نتایج')
+                        : (query.isEmpty ? 'انتخاب همه' : 'انتخاب نتایج')),
                   ),
                 TextButton.icon(
                   onPressed: addDatabase,
@@ -1386,8 +1601,31 @@ class _AgentPageState extends State<AgentPage> {
                 ),
               ],
             ),
-            if (dbs == null)
+            if (databases?.isNotEmpty ?? false)
+              TextField(
+                controller: databaseSearch,
+                autocorrect: false,
+                enableSuggestions: false,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  hintText: 'جستجوی نام، دیتابیس یا میزبان',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: databaseSearch.text.isEmpty ? null : IconButton(
+                    tooltip: 'پاک کردن جستجو',
+                    icon: const Icon(Icons.clear),
+                    onPressed: () => setState(databaseSearch.clear),
+                  ),
+                ),
+              ),
+            if (dbs == null && !refreshing)
+              OutlinedButton.icon(onPressed: load, icon: const Icon(Icons.refresh), label: const Text('تلاش مجدد'))
+            else if (dbs == null)
               const LinearProgressIndicator()
+            else if (dbs.isEmpty && query.isNotEmpty)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('دیتابیسی با این مشخصات پیدا نشد.'),
+              )
             else if (dbs.isEmpty)
               const _EmptyState(
                 icon: Icons.storage_outlined,
@@ -1395,8 +1633,9 @@ class _AgentPageState extends State<AgentPage> {
                 subtitle: 'اولین دیتابیس SQL Server را اضافه کنید.',
               )
             else
-              ...dbs.map(
+              ..._rank(dbs, (db) => db.id).map(
                 (db) => _DatabaseStatusCard(
+                  favorite: _star(db.id),
                   database: db,
                   overview: databaseOverviews[db.id],
                   selected: selectedDatabaseIds.contains(db.id),
@@ -2818,6 +3057,9 @@ class _DatabaseDialogState extends State<DatabaseDialog> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: password,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
                   obscureText: true,
                   textDirection: TextDirection.ltr,
                   decoration: InputDecoration(
@@ -3041,6 +3283,9 @@ class _DiscoverDatabasesDialogState extends State<DiscoverDatabasesDialog> {
                 const SizedBox(height: 10),
                 TextField(
                   controller: password,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
                   obscureText: true,
                   textDirection: TextDirection.ltr,
                   decoration: const InputDecoration(labelText: 'Password'),
@@ -3315,6 +3560,9 @@ class _StorageTargetDialogState extends State<StorageTargetDialog> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: replicaKey,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
                   obscureText: true,
                   textDirection: TextDirection.ltr,
                   decoration: const InputDecoration(
@@ -3462,6 +3710,9 @@ class _ReplicaTargetDialogState extends State<ReplicaTargetDialog> {
               const SizedBox(height: 12),
               TextField(
                 controller: key,
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
                 obscureText: true,
                 textDirection: TextDirection.ltr,
                 decoration: const InputDecoration(labelText: 'کلید API'),
@@ -3631,7 +3882,9 @@ class _BackupTileState extends State<BackupTile> {
           '${_bytes(backup.sizeBytes)} • ${_formatDate(backup.completedAtUtc ?? backup.startedAtUtc)}',
         ),
         children: [
-          if (backup.status == 2 && backup.localFileAvailable)
+          if (backup.status == 2 && const {1, 3}.contains(backup.verificationStatus))
+            const ListTile(title: Text('تا تأیید سلامت این بکاپ، دانلود در دسترس نیست.'))
+          else if (backup.status == 2 && backup.localFileAvailable)
             Padding(
               padding: const EdgeInsets.all(12),
               child: FilledButton.icon(
@@ -3740,7 +3993,9 @@ class _BackupTileState extends State<BackupTile> {
 }
 
 class _DatabaseStatusCard extends StatelessWidget {
+  final Widget favorite;
   const _DatabaseStatusCard({
+    required this.favorite,
     required this.database,
     required this.overview,
     required this.selected,
@@ -3817,6 +4072,7 @@ class _DatabaseStatusCard extends StatelessWidget {
                   ],
                 ),
               ),
+              favorite,
               IconButton(
                 tooltip: 'ویرایش',
                 onPressed: onEdit,

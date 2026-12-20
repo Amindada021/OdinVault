@@ -7,14 +7,15 @@ namespace OdinVault.Manager.Wpf;
 public partial class MainWindow : Window
 {
  readonly MainViewModel vm=new(); readonly ManagerSettingsStore settingsStore=new(); ManagerSettings settings=new(); TrayService? tray; bool dark, allowClose;
- public MainWindow(){InitializeComponent();DataContext=vm;settings=settingsStore.Load();dark=settings.Theme.Equals("Dark",StringComparison.OrdinalIgnoreCase);ApplyTheme();ApplyLanguage();Loaded+=OnLoaded;Closing+=OnClosing;Closed+=(_,_)=>{tray?.Dispose();vm.Dispose();};}
+ public MainWindow(){InitializeComponent();DataContext=vm;settings=settingsStore.Load();dark=settings.Theme.Equals("Dark",StringComparison.OrdinalIgnoreCase);ApplyTheme();ApplyLanguage();Deactivated+=(_,_)=>HideMobileKey();Loaded+=OnLoaded;Closing+=OnClosing;Closed+=(_,_)=>{tray?.Dispose();vm.Dispose();};}
  async void OnLoaded(object s,RoutedEventArgs e){tray=new TrayService(ShowFromTray,()=>{allowClose=true;Close();});if(settings.StartMinimizedToTray){Hide();ShowInTaskbar=false;}await vm.RefreshAsync();if(settings.CheckForUpdatesOnStart)await CheckForUpdatesOnStartAsync();}
  async Task CheckForUpdatesOnStartAsync(){try{using var updater=new GitHubUpdateService();var update=await updater.CheckAsync();if(update.IsUpdateAvailable&&settings.ShowTrayNotifications)tray?.Notify("OdinVault",$"نسخه {update.LatestVersion} آماده بروزرسانی است.");}catch{}}
  void OnClosing(object? s,CancelEventArgs e){if(!allowClose&&settings.MinimizeToTray){e.Cancel=true;Hide();ShowInTaskbar=false;if(settings.ShowTrayNotifications)tray?.Notify("OdinVault","برنامه در ناحیه اعلان‌ها در حال اجراست.");}}
  void ShowFromTray(){ShowInTaskbar=true;Show();WindowState=WindowState.Normal;Activate();}
  void ApplyTheme(){var merged=System.Windows.Application.Current.Resources.MergedDictionaries;merged[0]=new ResourceDictionary{Source=new Uri(dark?"Themes/Dark.xaml":"Themes/Light.xaml",UriKind.Relative)};}
  void ApplyLanguage(){var en=settings.Language=="en";FlowDirection=en?System.Windows.FlowDirection.LeftToRight:System.Windows.FlowDirection.RightToLeft;var merged=System.Windows.Application.Current.Resources.MergedDictionaries;var old=merged.FirstOrDefault(x=>x.Source?.OriginalString.StartsWith("Localization/Strings.",StringComparison.OrdinalIgnoreCase)==true);if(old is not null)merged.Remove(old);merged.Add(new ResourceDictionary{Source=new Uri(en?"Localization/Strings.en.xaml":"Localization/Strings.fa.xaml",UriKind.Relative)});}
- void Dashboard_Click(object sender,RoutedEventArgs e){SetActiveNav(sender);PageHost.Visibility=Visibility.Collapsed;DashboardPanel.Visibility=Visibility.Visible;}
+ void HideMobileKey(){if(PageHost.Content is MobileView mobile)mobile.HideApiKey();}
+ void Dashboard_Click(object sender,RoutedEventArgs e){HideMobileKey();SetActiveNav(sender);PageHost.Visibility=Visibility.Collapsed;DashboardPanel.Visibility=Visibility.Visible;}
  async void Databases_Click(object sender,RoutedEventArgs e){SetActiveNav(sender);var db=new DatabasesViewModel(vm.Client);var view=new DatabasesView{DataContext=db};PageHost.Content=view;DashboardPanel.Visibility=Visibility.Collapsed;PageHost.Visibility=Visibility.Visible;await db.LoadAsync();}
  async void Backups_Click(object sender,RoutedEventArgs e){SetActiveNav(sender);var model=new BackupsViewModel(vm.Client);PageHost.Content=new BackupsView{DataContext=model};DashboardPanel.Visibility=Visibility.Collapsed;PageHost.Visibility=Visibility.Visible;await model.LoadAsync();}
  void About_Click(object s,RoutedEventArgs e){SetActiveNav(s);ShowPage(new AboutView());}

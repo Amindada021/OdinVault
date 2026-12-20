@@ -76,12 +76,17 @@ internal sealed class OdinDialog : Form
         surface.Controls.Add(_title, 1, 0);
 
         _message.Text = text;
-        _message.Dock = DockStyle.Fill;
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+        _message.AutoSize = true;
+        _message.UseMnemonic = false;
+        scroll.SizeChanged += (_, _) => _message.MaximumSize = new Size(
+            Math.Max(100, scroll.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 4), 0);
+        scroll.Controls.Add(_message);
         _message.TextAlign = ContentAlignment.TopRight;
         _message.Font = new Font(Font.FontFamily, 10.2F);
         _message.ForeColor = palette.Secondary;
         _message.Padding = new Padding(0, 8, 0, 8);
-        surface.Controls.Add(_message, 1, 1);
+        surface.Controls.Add(scroll, 1, 1);
 
         _buttons.Dock = DockStyle.Fill;
         _buttons.FlowDirection = FlowDirection.LeftToRight;
@@ -94,6 +99,7 @@ internal sealed class OdinDialog : Form
 
         root.Controls.Add(surface);
         Controls.Add(root);
+        if (buttons == MessageBoxButtons.YesNo) ApplyDefaultButton(MessageBoxDefaultButton.Button2);
 
         Shown += (_, _) => Win11Backdrop.TryApply(this, transient: true, dark: palette.Dark);
     
@@ -144,7 +150,8 @@ internal sealed class OdinDialog : Form
 
     private void ApplyDefaultButton(MessageBoxDefaultButton defaultButton)
     {
-        var buttons = _buttons.Controls.OfType<Button>().ToArray();
+        // The visual order is reversed relative to MessageBoxDefaultButton.
+        var buttons = _buttons.Controls.OfType<Button>().Reverse().ToArray();
         if (buttons.Length == 0)
             return;
 
@@ -156,7 +163,7 @@ internal sealed class OdinDialog : Form
         };
 
         AcceptButton = buttons[index];
-        buttons[index].Select();
+        ActiveControl = buttons[index];
     }
 
     private void AddButtons(MessageBoxButtons buttons, DialogPalette palette)

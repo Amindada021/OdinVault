@@ -105,6 +105,7 @@ public static class DashboardEndpoints
         });
 
         app.MapGet("/api/dashboard", async (
+            bool? includeTiming,
             OdinVaultDbContext db,
             AgentHealthService healthService,
             CancellationToken ct) =>
@@ -244,6 +245,38 @@ public static class DashboardEndpoints
                 })
                 .ToList();
 
+            // Opt-in detail for the desktop dashboard. No schedule state is written here.
+            object? timing = null;
+            if (includeTiming == true)
+            {
+                var lastSuccessUtc = await db.BackupRecords.AsNoTracking()
+                    .Where(x => databaseIds.Contains(x.DatabaseEndpointId) &&
+                        x.Status == BackupStatus.Succeeded && (x.VerificationStatus == VerificationStatus.Verified ||
+                        x.VerificationStatus == VerificationStatus.NotRequested))
+                    .MaxAsync(x => (DateTime?)(x.CompletedAtUtc ?? x.StartedAtUtc), ct);
+                var schedules = await db.BackupPolicies.AsNoTracking()
+                    .Where(p => p.IsEnabled && databaseIds.Contains(p.DatabaseEndpointId) && p.ScheduleCron != null)
+                    .Select(p => p.ScheduleCron!).ToListAsync(ct);
+                DateTime? nextScheduledUtc = null;
+                var invalidSchedules = 0;
+                foreach (var schedule in schedules)
+                {
+                    try
+                    {
+                        var expressions = schedule.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                            .Select(part => Cronos.CronExpression.Parse(part)).ToArray();
+                        foreach (var expression in expressions)
+                        {
+                            var next = expression.GetNextOccurrence(now);
+                            if (next.HasValue && (!nextScheduledUtc.HasValue || next.Value < nextScheduledUtc.Value))
+                                nextScheduledUtc = next;
+                        }
+                    }
+                    catch (Cronos.CronFormatException) { invalidSchedules++; }
+                }
+                timing = new { lastSuccessUtc, nextScheduledUtc, invalidSchedules };
+            }
+
             return Results.Ok(new
             {
                 utc = now,
@@ -259,6 +292,7 @@ public static class DashboardEndpoints
                     .ThenByDescending(x => x.OccurredAtUtc)
                     .Take(10)
                     .ToArray(),
+                timing,
                 recentActivity
             });
         });
