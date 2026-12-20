@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:math';
 import 'backup_download.dart';
+import 'app_update.dart';
 import 'phone_backups_page.dart';
 
 import 'package:odinvault_mobile/odinvault/api_client.dart';
@@ -261,6 +262,16 @@ class _ServersPageState extends State<ServersPage> with _QuickAccess<ServersPage
                 title: const Text('قفل برنامه و بیومتریک'),
                 trailing: const Icon(Icons.chevron_left),
                 onTap: _lockSettings,
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.system_update_outlined),
+                title: const Text('بررسی نسخه جدید برنامه'),
+                trailing: const Icon(Icons.chevron_left),
+                onTap: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => const AppUpdateDialog(),
+                ),
               ),
               const Divider(),
               SwitchListTile(
