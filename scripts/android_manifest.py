@@ -8,7 +8,7 @@ ET.register_namespace("android", ANDROID)
 attr = lambda name: f"{{{ANDROID}}}{name}"
 
 
-def process(path, configure=False):
+def process(path, configure=False, preview=False):
     tree = ET.parse(path)
     root = tree.getroot()
     application = root.find("application")
@@ -29,7 +29,7 @@ def process(path, configure=False):
                 "uses-permission",
                 {attr("name"): "android.permission.POST_NOTIFICATIONS"},
             )
-        application.set(attr("label"), "OdinVault")
+        application.set(attr("label"), "OdinVault Preview" if preview else "OdinVault")
         application.set(attr("allowBackup"), "false")
         if not any(x.get(attr("name")) == ".BackupDownloadService" for x in application.findall("service")):
             ET.SubElement(application, "service", {attr("name"): ".BackupDownloadService", attr("exported"): "false", attr("foregroundServiceType"): "dataSync"})
@@ -37,6 +37,11 @@ def process(path, configure=False):
             if not any(p.get(attr("name")) == permission for p in root.findall("uses-permission")):
                 ET.SubElement(root, "uses-permission", {attr("name"): permission})
         application.set(attr("usesCleartextTraffic"), "true")
+        if preview:
+            for component in application:
+                name = component.get(attr("name"))
+                if name in (".MainActivity", ".BackupDownloadService"):
+                    component.set(attr("name"), "com.odinvault.odinvault_mobile" + name)
         tree.write(path, encoding="utf-8", xml_declaration=True)
         return process(path)
     if not internet:

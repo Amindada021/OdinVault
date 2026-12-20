@@ -492,7 +492,7 @@ internal sealed class AgentApiClient : IDisposable
     }
 
     public Task DownloadBackupAsync(Guid id, long? size) =>
-        OdinVault.WindowsShared.BackupDownload.SaveAsync(_longRunningHttpClient, LoadApiKey, id, size);
+        OdinVault.WindowsShared.BackupDownload.SaveAsync(_longRunningHttpClient, LoadApiKey, id, size, !UiText.IsPersian(UiLayout.CurrentLanguage));
 
     private static string LoadApiKey()
     {

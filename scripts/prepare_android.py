@@ -47,4 +47,4 @@ kotlin.mkdir(parents=True, exist_ok=True)
 for name in ("MainActivity.kt", "BackupDownloadService.kt"):
     shutil.copyfile(template / name, kotlin / name)
 shutil.copytree(template / "res", main / "res", dirs_exist_ok=True)
-process(main / "AndroidManifest.xml", configure=True)
+process(main / "AndroidManifest.xml", configure=True, preview=args.preview)
