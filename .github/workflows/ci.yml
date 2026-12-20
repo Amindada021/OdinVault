@@ -175,6 +175,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ODINVAULT_ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ODINVAULT_ANDROID_KEY_PASSWORD }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ODINVAULT_ANDROID_STORE_PASSWORD }}
+          EXPECTED: ${{ vars.ODINVAULT_ANDROID_CERT_SHA256 }}
         run: |
           set -euo pipefail
           for name in ANDROID_KEYSTORE_B64 ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD ANDROID_STORE_PASSWORD; do
@@ -185,6 +186,13 @@ jobs:
           trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
           unset ANDROID_KEYSTORE_B64
+          expected=${EXPECTED//:/}
+          keystore_digest=$(keytool -exportcert -keystore "$ANDROID_KEYSTORE_PATH" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_STORE_PASSWORD | sha256sum | awk '{print $1}')
+          if [[ "${keystore_digest,,}" != "${expected,,}" ]]; then
+            echo "::error::Keystore certificate SHA-256 $keystore_digest differs from configured fingerprint ${expected,,}."
+            exit 1
+          fi
+          echo "Keystore certificate SHA-256 matches configured fingerprint."
           for attempt in 1 2 3; do
             echo "Android release build attempt $attempt/3"
             if flutter build apk --release; then
@@ -225,12 +233,16 @@ jobs:
           set -euo pipefail
           signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n1)
           cert=$("$signer" verify --print-certs mobile/build/app/outputs/flutter-apk/app-release.apk)
-          digest=$(awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}' <<< "$cert")
+          # apksigner versions may describe signer SDK ranges differently.
+          # Print certificate metadata only (public information), never credentials.
+          printf '%s\n' "$cert"
+          digest=$(awk '/certificate SHA-256 digest:/ {print tolower($NF)}' <<< "$cert" | sort -u)
           expected=${EXPECTED//:/}
-          if [[ ! "$digest" =~ ^[a-fA-F0-9]{64}$ || "${digest,,}" != "${expected,,}" ]] || grep -qi 'CN=Android Debug' <<< "$cert"; then
-            echo "::error::Unexpected signing certificate. Check ODINVAULT_ANDROID_CERT_SHA256."
+          if [[ ! "$digest" =~ ^[a-fA-F0-9]{64}$ || "$digest" != "${expected,,}" ]] || grep -qi 'CN=Android Debug' <<< "$cert"; then
+            echo "::error::APK certificate does not match configured fingerprint ${expected,,}."
             exit 1
           fi
+          echo "APK certificate SHA-256 verified: $digest"
 
       - name: Read versions
         id: versions
